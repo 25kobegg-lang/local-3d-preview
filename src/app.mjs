@@ -7,6 +7,7 @@ const state={angle:.31,tilt:.12,zoom:1,width:.78,light:1,showHair:true};
 let renderer,asset=null,activeModel=null,handle=0,spinning=false,playing=false,clip=0,time=0,scheduled=false,lastMs=0,drag=null;
 const errors=find('error'),notices=find('notices'),empty=find('empty');
 const setError=x=>{errors.textContent=x??'';errors.hidden=!x;};
+const syncTrack=el=>{const min=+el.min||0,max=+el.max||1,v=+el.value;const pct=max>min?Math.max(0,Math.min(100,((v-min)/(max-min))*100)):0;el.style.setProperty('--pct',pct.toFixed(2)+'%');};
 const total=x=>x.toLocaleString('zh-CN');
 function sayView(s,h=null){
  find('view-state').textContent=s;
@@ -17,7 +18,10 @@ function limits(){
  find('timeline').hidden=!activeModel?.clips.length;
  find('time').max=String(c?.duration??0);
  find('time').value=String(time);find('time-value').textContent=time.toFixed(2)+' s';
- find('play').textContent=playing?'暂停':'播放';
+ syncTrack(find('time'));
+ const playBtn=find('play'),playLabel=playBtn.querySelector('.play-label');
+ if(playLabel)playLabel.textContent=playing?'暂停':'播放';else playBtn.textContent=playing?'暂停':'播放';
+ playBtn.setAttribute('aria-pressed',String(playing));
 }
 function clear(){
  handle++;spinning=playing=false;
@@ -79,14 +83,16 @@ window.addEventListener('dragover',e=>{e.preventDefault();if(e.dataTransfer?.typ
 window.addEventListener('drop',drop);find('drop').addEventListener('dragleave',()=>find('drop').classList.remove('over'));
 find('demo').onclick=sample;find('clear').onclick=clear;
 const widthButtons=[...document.querySelectorAll('[data-width]')];
-const changeWidth=p=>{state.width=+p;find('width').value=String(state.width);find('width-value').textContent=state.width.toFixed(2)+' px';for(const x of widthButtons)x.setAttribute('aria-pressed',String(+x.dataset.width===state.width));schedule();};
+const changeWidth=p=>{state.width=+p;const el=find('width');el.value=String(state.width);syncTrack(el);find('width-value').textContent=state.width.toFixed(2)+' px';for(const x of widthButtons)x.setAttribute('aria-pressed',String(+x.dataset.width===state.width));schedule();};
 find('width').oninput=e=>changeWidth(e.target.value);
 for(const a of widthButtons)a.onclick=()=>changeWidth(a.dataset.width);
-find('light').oninput=e=>{state.light=+e.target.value;find('light-value').textContent=Math.round(state.light*100)+'%';schedule();};
+find('light').oninput=e=>{state.light=+e.target.value;syncTrack(e.target);find('light-value').textContent=Math.round(state.light*100)+'%';schedule();};
 find('hair-toggle').onchange=e=>{state.showHair=e.target.checked;schedule();};
 for(const [id,angle,label] of [['front',0,'正面'],['left',-Math.PI/4,'左前 45°'],['right',Math.PI/4,'右前 45°']]){
  find(id).onclick=()=>{spinning=false;find('spin').setAttribute('aria-pressed','false');state.angle=angle;state.tilt=0;sayView(label,id);schedule();};
 }
+find('reset-view').onclick=()=>{if(!asset)return;spinning=false;find('spin').setAttribute('aria-pressed','false');state.angle=.26;state.tilt=.12;state.zoom=1;sayView('初始视角');schedule();};
+syncTrack(find('width'));syncTrack(find('light'));syncTrack(find('time'));
 find('spin').onclick=()=>{if(!asset)return;spinning=!spinning;find('spin').setAttribute('aria-pressed',String(spinning));sayView(spinning?'自动旋转':'自由视角');lastMs=0;schedule();};
 find('shot').onclick=()=>{if(!renderer||!asset)return;try{const a=document.createElement('a');a.href=renderer.png(asset,state);a.download='fiberbench-preview.png';a.click();}catch(e){setError(e.message);}};
 find('clip').onchange=e=>{clip=+e.target.value;time=0;asset?.setPose(clip,0);limits();schedule();};

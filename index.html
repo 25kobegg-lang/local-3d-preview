@@ -5,55 +5,265 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'none'; worker-src 'none'; font-src 'none'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; manifest-src 'none'">
-<title>Fiberbench · 本地毛发预览</title>
+<title>Fiberbench · 本地三维毛发检视台</title>
 <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
-<header class="mast">
-  <a href="/" class="mark" aria-label="Fiberbench 首页"><span class="brand-glyph" aria-hidden="true">╱╱╱</span><strong>FIBER<span>BENCH</span></strong></a>
-  <div class="mast-right"><span class="tag safe"><i></i>LOCAL ONLY</span><span id="gpu" class="tag" role="status">正在检查显卡</span></div>
-</header>
-<main class="shell">
-  <section class="intro"><div><div class="eyebrow">ASSET INSPECTION / 01</div><h1>本地毛发预览<span>.</span></h1><p>在浏览器里检查 GLB 的模型、毛线与动作。文件留在这台电脑。</p></div><span class="release">WORKBENCH<br>0.1 / WEBGPU</span></section>
-  <div class="work">
-    <aside class="panel rack" aria-label="资产与渲染设置">
-      <section class="section"><div class="caption"><span>01</span> 资产</div>
-        <button type="button" id="drop" class="drop"><span class="drop-icon" aria-hidden="true">↥</span><strong>打开本地 GLB</strong><small>拖入文件或点击选择</small></button>
-        <input id="file" class="visually-hidden" type="file" accept=".glb,model/gltf-binary">
-        <div class="section-row"><button id="demo" class="quiet">合成示例</button><button id="clear" class="quiet">关闭资产</button></div>
-        <div class="file-label" id="source-name" aria-live="polite">尚未加载</div>
-        <dl class="counts"><div><dt>三角面</dt><dd id="tri-count">—</dd></div><div><dt>线段</dt><dd id="line-count">—</dd></div><div><dt>内嵌贴图</dt><dd id="tex-count">—</dd></div><div><dt>蒙皮</dt><dd id="skin-count">—</dd></div></dl>
-        <div id="notices" class="notices" hidden></div><div id="error" class="error" role="alert" hidden></div>
-      </section>
-      <section class="section"><div class="caption"><span>02</span> 毛发显示</div>
-        <label class="slider-label" for="width">毛丝宽度<output id="width-value">0.78 px</output></label>
-        <input id="width" type="range" min=".08" max="2.0" value=".78" step=".01"><div class="presets" aria-label="毛丝宽度预设"><button type="button" data-width=".28">极细</button><button type="button" data-width=".50">细</button><button type="button" data-width=".78" aria-pressed="true">标准</button><button type="button" data-width="1.10">粗</button><button type="button" data-width="1.55">加粗</button></div>
-        <label class="slider-label" for="light">柔光强度<output id="light-value">100%</output></label>
-        <input id="light" type="range" min=".30" max="1.70" value="1" step=".05">
-        <label class="checked"><input id="hair-toggle" type="checkbox" checked> 显示标准 GLB 线段</label>
-        <p class="hint">线宽用于当前视图，不写回 GLB。</p>
-      </section>
-      <section id="timeline" class="section" hidden><div class="caption"><span>03</span> 动画</div>
-        <label for="clip">动作片段</label><select id="clip"></select>
-        <label for="time" class="slider-label">时间<output id="time-value">0.00 s</output></label>
-        <input id="time" type="range" value="0" min="0" max="1" step=".001">
-        <button id="play" class="quiet">播放</button>
-      </section>
-    </aside>
-    <section class="panel stage" aria-label="3D 预览">
-      <div class="stage-head"><div><span class="st-dot"></span><strong>VIEWPORT</strong><span id="view-state">初始视角</span></div><button id="shot" class="quiet" disabled>保存预览图</button></div>
-      <div class="canvas-wrap"><canvas id="view" tabindex="0" aria-label="三维模型画布，拖动旋转，滚轮缩放"></canvas>
-        <div class="overlay top-note"><i></i> ORTHOGRAPHIC</div>
-        <div class="overlay lower-note">鼠标拖动旋转 <b>·</b> 滚轮缩放</div>
-        <div id="empty" class="empty" hidden><strong>视口待命</strong><span>打开本地 GLB 或加载合成示例。</span></div>
+<div class="studio">
+  <!-- Left Narrow Tool & Asset Rail -->
+  <aside class="rail" aria-label="资产入口与运行状态">
+    <div class="rail-head">
+      <a href="/" class="brand" aria-label="Fiberbench 首页">
+        <span class="brand-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/>
+            <path d="M9 9.5c1.5 1.2 1.5 3.8 0 5"/>
+            <path d="M12 8.5c1.5 1.8 1.5 5.2 0 7"/>
+            <path d="M15 9.5c1.5 1.2 1.5 3.8 0 5"/>
+          </svg>
+        </span>
+        <span class="brand-copy">
+          <strong>Fiberbench</strong>
+          <small>三维毛发检视</small>
+        </span>
+      </a>
+    </div>
+
+    <nav class="rail-nav" aria-label="资产操作">
+      <div class="rail-section-title">资产</div>
+
+      <button type="button" id="drop" class="drop-card">
+        <span class="drop-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 16V4"/>
+            <path d="M7.5 8.5L12 4l4.5 4.5"/>
+            <path d="M4 16.5v1.5a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-1.5"/>
+          </svg>
+        </span>
+        <span class="drop-copy">
+          <strong>打开本地 GLB</strong>
+          <small>拖入或点击 · ≤120 MiB</small>
+        </span>
+      </button>
+      <input id="file" class="visually-hidden" type="file" accept=".glb,model/gltf-binary">
+
+      <div class="nav-group">
+        <button type="button" id="demo" class="nav-btn">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M12 2.5l7.5 4.3v8.4L12 19.5l-7.5-4.3V6.8L12 2.5z"/>
+            <path d="M12 11.2V19.5"/>
+            <path d="M19.5 6.8L12 11.2 4.5 6.8"/>
+          </svg>
+          <span>合成示例</span>
+        </button>
+
+        <button type="button" id="clear" class="nav-btn subtle">
+          <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="4" y="4" width="16" height="16" rx="3"/>
+            <path d="M9.5 9.5l5 5M14.5 9.5l-5 5"/>
+          </svg>
+          <span>关闭资产</span>
+        </button>
       </div>
-      <div class="stage-foot" aria-label="镜头视角"><div class="view-switch"><button id="front" aria-pressed="false">正面</button><button id="left" aria-pressed="false">左 45°</button><button id="right" aria-pressed="false">右 45°</button><button id="spin" aria-pressed="false">自动旋转</button></div><span id="fps">本机实时绘制</span></div>
+    </nav>
+
+    <div class="rail-footer">
+      <div class="env-card">
+        <div class="env-top">
+          <span class="safe-badge"><i aria-hidden="true"></i>LOCAL ONLY</span>
+          <span class="env-ver">v0.1</span>
+        </div>
+        <div class="env-row">
+          <span class="env-k">图形引擎</span>
+          <span id="gpu" class="env-v" role="status">正在检查显卡</span>
+        </div>
+        <div class="env-row">
+          <span class="env-k">绘制模式</span>
+          <span id="fps" class="env-v dim">本机实时绘制</span>
+        </div>
+        <p class="env-note">离线本地解析，不上传、不联网、不落盘保存。</p>
+      </div>
+    </div>
+  </aside>
+
+  <!-- Center Stage Column: Compact Top Strip + Rounded Main Viewport + Horizontal Animation Bar -->
+  <main class="center">
+    <header class="stage-bar">
+      <div class="asset-pill">
+        <span class="asset-dot" aria-hidden="true"></span>
+        <span class="asset-k">当前资产</span>
+        <span id="source-name" class="asset-v" aria-live="polite">尚未加载</span>
+      </div>
+      <div class="view-pill">
+        <span class="view-badge">ORTHO</span>
+        <span class="view-sep" aria-hidden="true">·</span>
+        <span id="view-state" class="view-mode">初始视角</span>
+      </div>
+    </header>
+
+    <section class="viewport-card" aria-label="3D 主视窗">
+      <canvas id="view" tabindex="0" aria-label="三维模型画布，拖动旋转，滚轮缩放"></canvas>
+      <div class="viewport-atmosphere" aria-hidden="true"></div>
+
+      <!-- Floating Grouped Icon Toolbar (Camera & Orbit) -->
+      <div class="vp-tools" role="toolbar" aria-label="视角与镜头控制">
+        <div class="vp-group" role="group" aria-label="镜头预设">
+          <button type="button" id="front" class="vp-btn" aria-pressed="false" title="正面视角">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect x="5" y="5" width="14" height="14" rx="2.5"/>
+              <circle cx="12" cy="12" r="2.2"/>
+            </svg>
+            <span>正面</span>
+          </button>
+          <button type="button" id="left" class="vp-btn" aria-pressed="false" title="左前 45°">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M10 6L4.5 12 10 18"/>
+              <path d="M5.5 12h10a4 4 0 0 1 4 4v2"/>
+            </svg>
+            <span>左 45°</span>
+          </button>
+          <button type="button" id="right" class="vp-btn" aria-pressed="false" title="右前 45°">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M14 6l5.5 6-5.5 6"/>
+              <path d="M18.5 12h-10a4 4 0 0 0-4 4v2"/>
+            </svg>
+            <span>右 45°</span>
+          </button>
+        </div>
+
+        <div class="vp-group" role="group" aria-label="自动旋转与重置">
+          <button type="button" id="spin" class="vp-btn" aria-pressed="false" title="自动旋转">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M20 12a8 8 0 0 1-14.3 4.9"/>
+              <path d="M4 12a8 8 0 0 1 14.3-4.9"/>
+              <path d="M19 4v4h-4"/>
+              <path d="M5 20v-4h4"/>
+            </svg>
+            <span>旋转</span>
+          </button>
+          <button type="button" id="reset-view" class="vp-btn" title="重置视角">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M12 3v3M12 18v3M3 12h3M18 12h3"/>
+            </svg>
+            <span>重置</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="vp-hint" aria-hidden="true">拖动旋转 · 滚轮缩放</div>
+
+      <div id="empty" class="empty" hidden>
+        <span class="empty-icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/>
+            <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>
+          </svg>
+        </span>
+        <strong>视口待命</strong>
+        <span>打开本地 GLB 或加载合成示例开始预览</span>
+      </div>
     </section>
-  </div>
-  <footer><div><strong>隐私边界</strong>　不上传 · 不联网读取 GLB 资源 · 不保存历史</div><span>演示素材为程序生成，非生产资产。</span></footer>
-</main>
+
+    <!-- Bottom Horizontal Animation Timeline Bar (shown when GLB includes animation clips) -->
+    <section id="timeline" class="timeline-bar" aria-label="动画时间轴" hidden>
+      <button type="button" id="play" class="play-circle" aria-pressed="false" aria-label="播放或暂停动画">
+        <svg class="ico-play" viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+          <path d="M8 5.5v13l10.5-6.5L8 5.5z"/>
+        </svg>
+        <svg class="ico-pause" viewBox="0 0 24 24" width="15" height="15" fill="currentColor" aria-hidden="true">
+          <rect x="6.5" y="5.5" width="4" height="13" rx="1"/>
+          <rect x="13.5" y="5.5" width="4" height="13" rx="1"/>
+        </svg>
+        <span class="play-label">播放</span>
+      </button>
+
+      <div class="timeline-track">
+        <div class="timeline-meta">
+          <label for="time" class="timeline-title">动画时间轴</label>
+          <output id="time-value">0.00 s</output>
+        </div>
+        <input id="time" class="v-slider" type="range" value="0" min="0" max="1" step=".001">
+      </div>
+
+      <div class="clip-box">
+        <label for="clip" class="visually-hidden">动作片段</label>
+        <select id="clip"></select>
+        <span class="caret" aria-hidden="true"></span>
+      </div>
+    </section>
+  </main>
+
+  <!-- Right Card-Based Parameter Inspector -->
+  <aside class="inspector" aria-label="毛发参数与资产概览">
+    <!-- Card 1: Hair & Lighting Controls -->
+    <section class="card">
+      <div class="card-head">
+        <h2 class="card-tab active">毛发与光影</h2>
+        <span class="card-tag">实时视图</span>
+      </div>
+
+      <div class="field">
+        <label class="field-head" for="width">
+          <span>毛丝宽度</span>
+          <output id="width-value">0.78 px</output>
+        </label>
+        <input id="width" class="v-slider" type="range" min=".08" max="2.0" value=".78" step=".01">
+        <div class="presets" role="group" aria-label="毛丝宽度预设">
+          <button type="button" data-width=".28">极细</button>
+          <button type="button" data-width=".50">细</button>
+          <button type="button" data-width=".78" aria-pressed="true">标准</button>
+          <button type="button" data-width="1.10">粗</button>
+          <button type="button" data-width="1.55">加粗</button>
+        </div>
+      </div>
+
+      <div class="field">
+        <label class="field-head" for="light">
+          <span>柔光强度</span>
+          <output id="light-value">100%</output>
+        </label>
+        <input id="light" class="v-slider" type="range" min=".30" max="1.70" value="1" step=".05">
+      </div>
+
+      <label class="switch-row" for="hair-toggle">
+        <span class="switch-label">显示标准 GLB 线段</span>
+        <input id="hair-toggle" class="switch-input" type="checkbox" checked>
+      </label>
+
+      <p class="card-hint">线宽仅用于当前实时视图，不会改写原 GLB 文件。</p>
+    </section>
+
+    <!-- Card 2: Asset Overview & Primary Violet Export -->
+    <section class="card overview-card">
+      <div class="card-head">
+        <h2 class="card-title">资产概览</h2>
+        <span class="card-tag">GLB 统计</span>
+      </div>
+
+      <dl class="spec-list">
+        <div class="spec-row"><dt>三角面</dt><dd id="tri-count">—</dd></div>
+        <div class="spec-row"><dt>标准线段</dt><dd id="line-count">—</dd></div>
+        <div class="spec-row"><dt>内嵌贴图</dt><dd id="tex-count">—</dd></div>
+        <div class="spec-row"><dt>蒙皮骨架</dt><dd id="skin-count">—</dd></div>
+      </dl>
+
+      <div id="notices" class="notice-box" hidden></div>
+      <div id="error" class="error-box" role="alert" hidden></div>
+
+      <button type="button" id="shot" class="primary-export" disabled>
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 4v11"/>
+          <path d="M7.5 10.5L12 15l4.5-4.5"/>
+          <path d="M4.5 18.5h15"/>
+        </svg>
+        <span>保存预览图</span>
+      </button>
+
+      <p class="footnote">合成示例为程序生成，非生产资产。</p>
+    </section>
+  </aside>
+</div>
 <script type="module" src="/src/app.mjs"></script>
 </body>
 </html>
-
-
