@@ -29,3 +29,5 @@ coverage/
 *.ktx2
 *.hdr
 *.exr
+*.basis
+*.ktx

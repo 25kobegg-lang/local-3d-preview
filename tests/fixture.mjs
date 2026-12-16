@@ -32,6 +32,16 @@ export function makeFixture(opt={}){
   animations:[{name:'Synthetic lift',samplers:[{input:tm,output:a1,interpolation:'LINEAR'}],channels:[{sampler:0,target:{node:1,path:'translation'}}]}],
   materials:[{pbrMetallicRoughness:{baseColorTexture:{index:0},roughnessFactor:.55,metallicFactor:0},doubleSided:true},{pbrMetallicRoughness:{baseColorFactor:[1,.94,.67,1],metallicFactor:0}}],
   images:[{bufferView:view(checker()),mimeType:'image/png'}],textures:[{source:0}],accessors,bufferViews:views,buffers:[{byteLength:end}]};
+ if(opt.texture){
+  const v={bufferView:view(opt.texture),mimeType:opt.mime??'image/ktx2'};
+  doc.buffers[0].byteLength=end;
+  if(opt.basis){
+   const source=doc.images.push(v)-1;
+   doc.textures=[{...(opt.backup?{source:0}:{}),extensions:{KHR_texture_basisu:{source}}}];
+   doc.extensionsUsed=['KHR_texture_basisu'];
+   if(!opt.backup)doc.extensionsRequired=['KHR_texture_basisu'];
+  }else doc.images=[v];
+ }
  if(opt.imageUri)doc.images[0]={uri:opt.imageUri};
  if(opt.bufferUri)doc.buffers[0].uri=opt.bufferUri;
  if(opt.badAccessor)doc.accessors[0].count=123456;

@@ -73,3 +73,7 @@ OF USE, DATA OR PROFITS, WHETHER IN AN ACTION OF CONTRACT, NEGLIGENCE OR OTHER
 TORTIOUS ACTION, ARISING OUT OF OR IN CONNECTION WITH THE USE OR PERFORMANCE OF
 THIS SOFTWARE.
 ~~~
+
+## Basis Universal
+
+src/basis-module.mjs is a modified Emscripten glue module, from the Basis transcoder distributed with Three.js 0.187.0. Filesystem, URL, and streaming loaders were removed, and an ESM export was added. The src/basis-bytes*.mjs modules together contain the original pinned WASM bytes in base64. See BASIS-LICENSE.txt and BASIS-NOTICE.txt. Exact input hashes and reproduction steps are in scripts/build-basis.mjs.

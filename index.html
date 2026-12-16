@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="color-scheme" content="dark">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'none'; worker-src 'none'; font-src 'none'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; manifest-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob:; connect-src 'none'; worker-src 'none'; font-src 'none'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; manifest-src 'none'">
 <title>Fiberbench · 本地三维毛发检视台</title>
 <link rel="stylesheet" href="/styles.css">
 </head>
@@ -64,6 +64,7 @@
           </svg>
           <span>移除当前模型</span>
         </button>
+        <a id="inspect-asset" class="nav-btn subtle" href="./diagnostics.html" target="_blank" rel="noopener noreferrer">GLB 结构检查</a>
       </div>
     </nav>
 
@@ -71,7 +72,7 @@
       <div class="env-card">
         <div class="env-top">
           <span class="safe-badge"><i aria-hidden="true"></i>LOCAL ONLY</span>
-          <span class="env-ver">v0.2</span>
+          <span class="env-ver">v0.3</span>
         </div>
         <div class="env-row">
           <span class="env-k">图形引擎</span>
@@ -103,6 +104,7 @@
     </header>
     <div id="startup" class="notice-box">正在启动工作台。如果双击了 index.html，请在解压目录运行 node server.mjs，再到浏览器打开 http://127.0.0.1:8765/ 。</div>
     <div id="error" class="error-box" role="alert" hidden></div>
+    <a id="inspect-error" class="inspect-link" href="./diagnostics.html" target="_blank" rel="noopener noreferrer" hidden>运行 GLB 本机结构检查</a>
 
     <section class="viewport-card" aria-label="3D 主视窗">
       <canvas hidden id="view" tabindex="0" aria-label="三维模型画布，拖动旋转，滚轮缩放"></canvas>

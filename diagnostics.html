@@ -1,0 +1,185 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset=utf-8>
+<meta name=viewport content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Y+HfkHwa/lFPPgTMjaQ0sE3VxqnneEby103lUtfaDHQ='; style-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<title>GLB 本机结构检查</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#141320;color:#eeedff}main{max-width:44rem;margin:5vh auto;padding:1.2rem}
+h1{margin:0 0 12px}p{line-height:1.5;color:#beb9ce}button{background:#7544e9;color:white;border:0;border-radius:9px;padding:12px 16px;font:inherit;cursor:pointer}button:disabled{opacity:.35}
+#copy{margin-left:8px;background:#3a3453}textarea{box-sizing:border-box;width:100%;min-height:50vh;margin-top:14px;padding:12px;border:1px solid #524c66;border-radius:10px;background:#100f19;color:#e8e2f8}code{color:#b596ff}
+</style><main>
+<h1>GLB 本机结构检查</h1><p>选择或拖入一个 .glb。只读文件结构和贴图文件头，不解析网格或贴图内容，不联网、不上传、不留历史记录。不输出文件名、路径、模型名、坐标、尺寸、扩展内部字段或文件内容。</p>
+<input type=file id=source hidden><button type=button id=open>选择本机 GLB</button><button type=button id=copy disabled>复制纯计数报告</button><p id=status role=status>尚未选择文件。单文件上限 120 MiB。</p><textarea id=out aria-label="无名称的结构统计" readonly placeholder="只在此处显示汇总统计"></textarea></main>
+<script>
+const LIMIT=120*1024*1024, META=48*1024*1024, arr=x=>Array.isArray(x)?x:[], obj=x=>x&&typeof x==='object';
+const err=s=>{throw Error(s);};
+const valid=(i,n)=>Number.isSafeInteger(i)&&i>=0&&i<n;
+const is=(bytes,signature)=>signature.every((v,i)=>bytes[i]===v);
+function imageFamily(b){
+ if(is(b,[171,75,84,88,32,50,48,187,13,10,26,10]))return 'KTX2';
+ if(is(b,[171,75,84,88,32,49,49,187,13,10,26,10]))return 'KTX1';
+ if(is(b,[137,80,78,71,13,10,26,10]))return 'PNG';
+ if(is(b,[255,216,255]))return 'JPEG';
+ if(is(b,[68,68,83,32]))return 'DDS';
+ if(is(b,[82,73,70,70])&&is(b.subarray(8),[87,69,66,80]))return 'WebP';
+ if(is(b,[115,66]))return 'Basis';
+ return '其他或未知';
+}
+function advertised(s){
+ switch(s){
+ case 'image/ktx2':return 'KTX2';case 'image/ktx':return 'KTX1';
+ case 'image/png':return 'PNG';case 'image/jpeg':return 'JPEG';
+ case 'image/webp':return 'WebP';case 'image/vnd-ms.dds':return 'DDS';
+ case 'image/basis':return 'Basis';default:return '其他或未声明';
+ }
+}
+function unpack(buf){
+ const u=new Uint8Array(buf),v=new DataView(buf);
+ if(buf.byteLength<20||buf.byteLength>LIMIT)err('文件无效或超过 120 MiB。');
+ const i=(p)=>v.getUint32(p,true);
+ if(i(0)!==0x46546c67||i(4)!==2||i(8)!==u.byteLength)err('不是有效的 GLB 2.0 文件头。');
+ let at=12,j=null,b=null,n=0;
+ while(at<u.length){
+  if(at+8>u.length||n>127)err('GLB 数据块无效。');
+  const size=i(at),type=i(at+4),start=at+8;
+  at=start+size;
+  if(size%4||at>u.length||(!n&&type!==0x4e4f534a))err('GLB 数据块超出范围。');
+  if(type===0x4e4f534a){
+   if(j||size>META)err('GLB JSON 重复或超过 48 MiB。');
+   try{j=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(u.subarray(start,at)));}catch{err('GLB JSON 损坏，无法判断结构。');}
+  }
+  if(type===0x004e4942){if(b||n!==1)err('GLB BIN 位置或数量无效。');b=u.subarray(start,at);}
+  n++;
+ }
+ if(!obj(j)||j.asset?.version!=='2.0')err('未找到有效的 GLB 2.0 结构。');
+ return {j,b:b??new Uint8Array(0)};
+}
+const modes=['点','独立线','闭合线','连续线','三角面','三角带','三角扇','未知'];
+const advertisedKnown = [
+ 'KHR_texture_basisu','EXT_texture_webp','MSFT_texture_dds',
+ 'KHR_draco_mesh_compression','EXT_meshopt_compression','KHR_meshopt_compression','KHR_mesh_quantization',
+ 'EXT_mesh_gpu_instancing','KHR_materials_unlit','KHR_materials_anisotropy','KHR_materials_clearcoat',
+ 'KHR_materials_diffuse_transmission','KHR_materials_dispersion','KHR_materials_emissive_strength',
+ 'KHR_materials_ior','KHR_materials_iridescence','KHR_materials_pbrSpecularGlossiness','KHR_materials_sheen',
+ 'KHR_materials_specular','KHR_materials_transmission','KHR_materials_variants',
+ 'KHR_materials_volume','KHR_lights_punctual','KHR_texture_transform',
+ 'KHR_animation_pointer','KHR_materials_volume_scatter','KHR_xmp_json_ld',
+ 'EXT_texture_avif','EXT_mesh_manifold','EXT_lights_ies',
+];
+const foreground= new Set(advertisedKnown.slice(0,8).concat('EXT_texture_avif'));
+function summarize(buf){
+ const {j,b}=unpack(buf), nodes=arr(j.nodes),mesh=arr(j.meshes),views=arr(j.bufferViews),acc=arr(j.accessors);
+ const primitives=()=>Object.fromEntries(modes.map(k=>[k,0]));
+ const all=primitives(),standard=primitives(),reachable=primitives();
+ const required=new Set(arr(j.extensionsRequired).filter(s=>typeof s==='string')),declared=new Set(arr(j.extensionsUsed).filter(s=>typeof s==='string'));
+ const present=new Set([...required,...declared]),seen=new Set(),target=new Set(),priTargets=new Set();
+ let sceneRoots;
+ const scenes=arr(j.scenes), scene=Number.isInteger(j.scene)?j.scene:0;
+ if(scenes.length)sceneRoots=arr(scenes[scene]?.nodes);
+ else {
+  const children=new Set();
+  for(const n of nodes)for(const i of arr(n?.children))if(valid(i,nodes.length))children.add(i);
+  sceneRoots=nodes.flatMap((_,i)=>children.has(i)?[]:[i]);
+ }
+ const opened=[];
+ const add=i=>{if(valid(i,nodes.length)&&!seen.has(i)){seen.add(i);opened.push(i);}};
+ for(const i of sceneRoots)add(i);
+ for(let offset=0;offset<opened.length;offset++){
+  const n=nodes[opened[offset]],i=n?.mesh;
+  if(valid(i,mesh.length))target.add(i);
+  for(const c of arr(n?.children))add(c);
+ }
+ let hasMesh=0,reachableMesh=0;
+ for(let i=0;i<nodes.length;i++)if(valid(nodes[i]?.mesh,mesh.length)){hasMesh++;if(seen.has(i))reachableMesh++;}
+ let validPos=0,hasPosView=0,posCount=0,draco=0,meshopt=0,unknownExt=new Set(),extrasMesh=0,extrasNode=0;
+ for(const v of views){
+  for(const e of Object.keys(obj(v?.extensions)?v.extensions:{}))present.add(e);
+  if(v?.extensions?.EXT_meshopt_compression||v?.extensions?.KHR_meshopt_compression)meshopt++;
+ }
+ for(const [i,m] of mesh.entries()){
+  if(obj(m?.extras))extrasMesh++;
+  for(const e of Object.keys(obj(m?.extensions)?m.extensions:{}))present.add(e);
+  for(const p of arr(m?.primitives)){
+   const mode=modes[valid(p?.mode,7)?p.mode:p?.mode===undefined?4:7];
+   all[mode]++;
+   if(target.has(i))reachable[mode]++;
+   if(p?.extensions?.KHR_draco_mesh_compression)draco++;
+   for(const e of Object.keys(obj(p?.extensions)?p.extensions:{}))present.add(e);
+   const a=valid(p?.attributes?.POSITION,acc.length)?acc[p.attributes.POSITION]:null;
+   if(a?.type==='VEC3'&&Number.isSafeInteger(a.count)&&a.count>0){
+    validPos++;standard[mode]++;
+    if(target.has(i))priTargets.add(i);
+    if(valid(a.bufferView,views.length)||valid(a.sparse?.values?.bufferView,views.length))hasPosView++;
+    if(posCount+a.count<=Number.MAX_SAFE_INTEGER)posCount+=a.count;
+   }
+  }
+ }
+ for(const n of nodes)if(obj(n?.extras))extrasNode++;
+ for(const out of [j,j.materials,j.nodes,j.images,j.textures]){
+  for(const o of arr(out).length?out:[out])for(const e of Object.keys(obj(o?.extensions)?o.extensions:{}))present.add(e);
+ }
+ for(const e of present)if(!advertisedKnown.includes(e))unknownExt.add(e);
+ const mime={},signature={},external={local:0,remote:0},database=arr(j.images);
+ for(const im of database){
+  let raw=null,contentType=im?.mimeType;
+  if(typeof im?.uri==='string'){
+   if(im.uri.startsWith('data:')){
+    const head=im.uri.match(/^data:([a-z0-9/.+-]+);base64,/i);
+    if(head){
+     contentType=contentType??head[1];
+     try{raw=Uint8Array.from(atob(im.uri.slice(head[0].length,head[0].length+16)),x=>x.charCodeAt(0));}catch{}
+    }
+   }else if(/^[a-z][a-z0-9+.-]*:|^\/\//i.test(im.uri))external.remote++;
+   else external.local++;
+  }else if(valid(im?.bufferView,views.length)){
+   const v=views[im.bufferView],o=v?.byteOffset??0,l=v?.byteLength;
+   if(v?.buffer===0&&valid(o,b.length)&&Number.isSafeInteger(l)&&l>0&&l<=b.length-o)raw=b.subarray(o,o+Math.min(l,12));
+  }
+  const byType=advertised(contentType),byData=raw?imageFamily(raw):'未读取到内嵌头';
+  mime[byType]=(mime[byType]??0)+1;
+  signature[byData]=(signature[byData]??0)+1;
+ }
+ const basis=arr(j.textures).filter(t=>t?.extensions?.KHR_texture_basisu).length;
+ const hints=[];
+ if(!mesh.length||!Object.values(all).some(Boolean))hints.push('文件未声明标准网格图元；改贴图不能恢复缺失的几何。');
+ else if(!reachableMesh)hints.push('有标准网格声明，但默认场景未引用该网格。');
+ else if(!priTargets.size)hints.push('默认场景有网格声明，但未找到标准 POSITION 访问器；可能使用专用扩展、压缩或数据不完整。');
+ else if(!hasPosView)hints.push('存在 POSITION 声明，但没有可见的标准位置缓冲引用；需核对压缩或导出方式。');
+ if(draco||meshopt)hints.push('有标准几何压缩声明；此检查不解码，不能据此确认几何一定有效。');
+ if(!draco&&!meshopt&&reachableMesh&&Object.values(standard).some(Boolean))hints.push('声明与可解码是两回事；此工具不会解码或判断渲染。');
+ if((signature.KTX2||mime.KTX2||basis))hints.push('检测到 KTX2 或 BasisU 声明，属于纹理格式，不等于几何被压缩。');
+ if(unknownExt.size)hints.push('存在未识别扩展；未输出扩展名称或内部内容。');
+ const report={
+  版本:'GLB 2.0', 节点:nodes.length, 网格:mesh.length, 网格节点:hasMesh, 默认场景可达节点:seen.size,
+  默认场景可达网格节点:reachableMesh, 默认场景引用网格:target.size,
+  图元模式:all, 可达网格图元模式:reachable, 含标准POSITION图元:validPos, 有位置缓冲引用图元:hasPosView,
+  含POSITION网格在默认场景:priTargets.size, 蒙皮:arr(j.skins).length, 动画:arr(j.animations).length,
+  纹理:arr(j.textures).length, 图像:database.length, 图像MIME:mime, 图像文件头:signature,
+  外部图像引用数:external, BasisU纹理:basis, Draco图元:draco, Meshopt缓冲视图:meshopt,
+  已识别压缩扩展:[...present].filter(k=>foreground.has(k)).sort(), 未识别扩展数:unknownExt.size,
+  必需的未识别扩展数:[...unknownExt].filter(s=>required.has(s)).length, 含额外字段网格:extrasMesh, 含额外字段节点:extrasNode
+ };
+ return {report,hints};
+}
+
+const select=document.querySelector('#source'),out=document.querySelector('#out'),status=document.querySelector('#status'),copy=document.querySelector('#copy');
+let ticket=0;
+async function analyze(f){
+ const id=++ticket;
+ out.value='';copy.disabled=true;
+ if(!f)return;
+ status.textContent='正在本机检查文件结构…';
+ try {
+  if(f.size>LIMIT)err('文件超过 120 MiB。');
+  const {report,hints}=summarize(await f.arrayBuffer());
+  if(id!==ticket)return;
+  status.textContent=hints.join(' ')||'结构统计已完成。';
+  out.value=JSON.stringify(report,null,2);copy.disabled=false;
+ } catch(e){if(id===ticket)status.textContent=e?.message?.match(/GLB|MiB/)?.[0]?(e.message.match(/^(?:GLB [^。]+|不是有效的 GLB [^。]+|未找到有效的 GLB [^。]+|文件[^。]+MiB)[。]?$/)?.[0]??'读取失败，请确认文件完整。'):'读取失败，请确认文件完整。';}
+}
+document.querySelector('#open').onclick=()=>select.click();
+select.onchange=()=>{const f=select.files[0];select.value='';analyze(f);};
+window.addEventListener('dragover',e=>e.preventDefault());
+window.addEventListener('drop',e=>{e.preventDefault();if(e.dataTransfer.files.length===1)analyze(e.dataTransfer.files[0]);});
+copy.onclick=async()=>{out.focus();out.select();try{await navigator.clipboard.writeText(out.value);status.textContent='已复制结构统计。';}catch{status.textContent='报告已选中，按 Ctrl+C / Command+C 复制。';}};
+</script></html>

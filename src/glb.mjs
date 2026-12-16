@@ -1,3 +1,4 @@
+import {imageFormat,readKtx2} from './ktx-info.mjs';
 import {I,mul,trs,slerp,normalMatrix,unit} from './math.mjs';
 
 export const MAX_BYTES=120*1024*1024;
@@ -107,7 +108,7 @@ export function parseDocument({j,b},{hairAdapters={}}={}){
  if(!j||typeof j!=='object'||j.asset?.version!=='2.0')E('需要有效的 glTF 2.0 文件。');
  if(!(b instanceof Uint8Array)||b.length>MAX_BYTES)E('无效或过大的模型缓冲区。');
  const warnings=new Set();let decoded=0;
- const supported=['KHR_materials_unlit'];
+ const supported=['KHR_materials_unlit','KHR_texture_basisu'];
  for(const n of list(j.extensionsRequired,128,'extensionsRequired'))if(!supported.includes(n))E('未支持的必需扩展：'+String(n).slice(0,70)+'。请导出标准无压缩 GLB。');
  for(const n of list(j.extensionsUsed,128,'extensionsUsed'))if(!supported.includes(n))warnings.add('非必需扩展未应用：'+String(n).slice(0,70));
  const buffs=list(j.buffers,1,'buffers');
@@ -147,31 +148,60 @@ export function parseDocument({j,b},{hairAdapters={}}={}){
   if(mode!=='uint')for(const x of out)if(!checkNumber(x))E('模型包含无效或超范围的浮点数。');
   cache.set(key,out);return out;
  }
- let totalPixels=0;
- const images=list(j.images,1024,'images').map(o=>{
-  let bytes,mime=o.mimeType;
-  if(o.uri!==undefined){
+ let totalPixels=0,skippedImages=0;
+ const images=list(j.images,1024,'images').map((o,i)=>{
+  let bytes,declared=o?.mimeType;
+  if(o?.uri!==undefined){
    if(typeof o.uri!=='string')E('图像链接无效。');
-   const p=/^data:(image\/(?:png|jpeg));base64,([A-Za-z0-9+/]+=*)$/.exec(o.uri);
-   if(!p)E('发现外部图像链接；只支持内嵌 PNG/JPEG。');
-   if(p[2].length>20*1024*1024)E('内嵌图像过大。');
-   mime=p[1];let raw;try{raw=atob(p[2]);}catch{E('图片 Base64 无效。');}bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));
-  }else{bytes=getView(o.bufferView).bytes;}
-  const [width,height]=imageDimensions(bytes,mime);totalPixels+=width*height;
-  if(!width||!height||width>8192||height>8192||totalPixels>80_000_000)E('内嵌纹理尺寸或总像素超过本工作台限制。');
-  return {mime,bytes,width,height};
+   const p=/^data:([A-Za-z0-9/+.-]+);base64,([A-Za-z0-9+/]+=*)$/.exec(o.uri);
+   if(!p){
+    if(!o.uri.startsWith('data:'))E('发现外部图像链接；GLB 只读取内嵌图像。');
+    skippedImages++;return null;
+   }
+   if(p[2].length>92*1024*1024){warnings.add('内嵌图像数据过大，已跳过。');return null;}
+   declared=p[1];
+   try{bytes=Uint8Array.from(atob(p[2]),c=>c.charCodeAt(0));}catch{skippedImages++;return null;}
+  }else{
+   try{bytes=getView(o?.bufferView).bytes;}catch{skippedImages++;return null;}
+  }
+  const mime=imageFormat(bytes);
+  if(!['image/png','image/jpeg','image/ktx2'].includes(mime)){
+   skippedImages++;return null;
+  }
+  let width,height,ktx;
+  try{
+   if(mime==='image/ktx2'){ktx=readKtx2(bytes);({width,height}=ktx);}
+   else [width,height]=imageDimensions(bytes,mime);
+  }catch{
+   if(mime==='image/ktx2')warnings.add('存在不受支持或无效的 KTX2 纹理，未应用到预览。');
+   else skippedImages++;
+   return null;
+  }
+  if(!width||!height||width>8192||height>8192||totalPixels+width*height>80_000_000){
+   warnings.add('部分纹理超过单图 8192 / 总计 8000 万像素上限，已跳过。');return null;
+  }
+  if(declared&&declared!==mime)warnings.add('部分图像 MIME 与文件头不同，已按本机文件头识别。');
+  totalPixels+=width*height;
+  return {mime,bytes,width,height,...(ktx?{ktx}:{})};
  });
+ if(skippedImages)warnings.add(skippedImages+' 张图像格式不支持或数据无效；对应表面使用底色或备用图。');
  const samplers=list(j.samplers,8192,'samplers'),textures=list(j.textures,8192,'textures');
  const materials=list(j.materials,16384,'materials').map(o=>{
-  let p=o.pbrMetallicRoughness??{},image=-1,sampler={},alpha=o.alphaMode??'OPAQUE';
+  let p=o.pbrMetallicRoughness??{},image=-1,fallbackImage=-1,sampler={},alpha=o.alphaMode??'OPAQUE';
   if(p.baseColorTexture){
    if((p.baseColorTexture.texCoord??0)!==0)warnings.add('仅 TEXCOORD_0 用于底色纹理。');
-   const t=slot(textures,p.baseColorTexture.index,'纹理');slot(images,t.source,'纹理图像');image=t.source;
+   const t=slot(textures,p.baseColorTexture.index,'纹理');
+   const alternate=int(t?.source,images.length-1)&&images[t.source]?t.source:-1;
+   const compressed=t?.extensions?.KHR_texture_basisu?.source;
+   if(int(compressed,images.length-1)&&images[compressed]?.mime==='image/ktx2'){
+    image=compressed;fallbackImage=alternate===image?-1:alternate;
+   }else image=alternate;
+   if(image<0)warnings.add('有底色贴图不可用；对应表面仍可用材质本色预览。');
    if(t.sampler!==undefined)sampler=slot(samplers,t.sampler,'采样器');
   }
   if(p.metallicRoughnessTexture||o.normalTexture||o.occlusionTexture||o.emissiveTexture)warnings.add('此预览重点是底色与毛发；法线、金属粗糙、AO、发光纹理不渲染。');
   if(alpha==='BLEND')warnings.add('BLEND 材质在此版本近似按 0.5 阈值显示。');
-  return {factor:vec(p.baseColorFactor,4,[1,1,1,1]).map(clamp01),image,sampler,unlit:!!o.extensions?.KHR_materials_unlit,rough:matscale(p.roughnessFactor,1),metal:matscale(p.metallicFactor,1),alpha,cut:matscale(o.alphaCutoff,.5)};
+  return {factor:vec(p.baseColorFactor,4,[1,1,1,1]).map(clamp01),image,fallbackImage,sampler,unlit:!!o.extensions?.KHR_materials_unlit,rough:matscale(p.roughnessFactor,1),metal:matscale(p.metallicFactor,1),alpha,cut:matscale(o.alphaCutoff,.5)};
  });
  const defaultMat=materials.length;
  materials.push({factor:[.68,.71,.77,1],image:-1,sampler:{},rough:.6,metal:0,alpha:'OPAQUE',unlit:false,cut:.5});
@@ -251,7 +281,10 @@ export function parseDocument({j,b},{hairAdapters={}}={}){
   }
   return {name:typeof a.name==='string'?a.name.slice(0,100):'动画 '+(i+1),duration,tracks};
  }).filter(x=>x.tracks.length);
- if(!primitives.length)E('找不到可显示的标准三角网格或线段。');
+ if(!primitives.length){
+  const base=skins.length?'读到骨架，但没有可显示的标准三角网格或线段。':'没有可显示的标准三角网格或线段。';
+  E(base+'请核对默认场景是否引用网格，或用本机结构检查查看。');
+ }
  if(!primitives.some(x=>x.topology==='lines'))warnings.add('没有标准线原语；将只预览网格。');
  return {nodes,parents,order,primitives,materials,images,skins,clips,warnings:[...warnings]};
 }

@@ -6,7 +6,7 @@ const find=id=>document.getElementById(id),canvas=find('view');
 const state={angle:.31,tilt:.12,zoom:1,width:.78,light:1,showHair:true};
 let loadedName='尚未加载',renderer,asset=null,activeModel=null,handle=0,spinning=false,playing=false,clip=0,time=0,scheduled=false,lastMs=0,drag=null;
 const errors=find('error'),notices=find('notices');
-const setError=x=>{errors.textContent=x??'';errors.hidden=!x;};
+const setError=x=>{errors.textContent=x??'';errors.hidden=!x;find('inspect-error').hidden=!x||!/GLB|骨架|网格|必需扩展|POSITION/.test(x);};
 const syncTrack=el=>{const min=+el.min||0,max=+el.max||1,v=+el.value;const pct=max>min?Math.max(0,Math.min(100,((v-min)/(max-min))*100)):0;el.style.setProperty('--pct',pct.toFixed(2)+'%');};
 const total=x=>x.toLocaleString('zh-CN');
 function sayView(s,h=null){
@@ -55,9 +55,11 @@ async function show(model,label,id){
  let tri=0,line=0;
  for(const p of model.primitives){if(p.topology==='triangles')tri+=p.indices.length/3;else line+=p.indices.length/2;}
  find('tri-count').textContent=total(tri);find('line-count').textContent=total(line);
- find('tex-count').textContent=total(model.images.length);find('skin-count').textContent=total(model.skins.length);
+ const {decodedTextures,ktxTextures,textureFallback}=built.textureStats;
+ find('tex-count').textContent=total(decodedTextures)+(ktxTextures?'（KTX2 '+total(ktxTextures)+'）':'');find('skin-count').textContent=total(model.skins.length);
  find('clip').replaceChildren(...model.clips.map((c,i)=>{const o=document.createElement('option');o.value=String(i);o.textContent=c.name;return o;}));
- notices.textContent=model.warnings.slice(0,6).join('\n');notices.hidden=!model.warnings.length;
+ const hints=textureFallback?[textureFallback+' 张底色图解码失败，已使用备用图或材质底色。',...model.warnings]:model.warnings;
+ notices.textContent=hints.slice(0,6).join('\n');notices.hidden=!hints.length;
  status();setError('');limits();schedule();
 }
 async function openFiles(files=null){

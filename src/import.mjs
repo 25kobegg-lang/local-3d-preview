@@ -1,3 +1,4 @@
+import {imageFormat} from './ktx-info.mjs';
 import {MAX_BYTES,MAX_META,parseGLB,parseDocument} from './glb.mjs';
 import {convertForeign} from './foreign.mjs';
 
@@ -62,9 +63,9 @@ async function gltf(file,local){
   v.buffer=0;v.byteOffset=o.start+a;
  }
  for(const im of j.images??[]){
-  if(im.uri===undefined||/^data:image\/(?:png|jpeg);base64,/.test(im.uri))continue;
+  if(im.uri===undefined||im.uri.startsWith('data:'))continue;
   const b=await local(im.uri,true);
-  im.mimeType=b[0]===137?'image/png':'image/jpeg';
+  im.mimeType=imageFormat(b)??'application/octet-stream';
   im.bufferView=views.push({buffer:0,byteOffset:append(b),byteLength:b.length})-1;
   delete im.uri;
  }

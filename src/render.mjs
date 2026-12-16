@@ -1,3 +1,4 @@
+import {decodeKtx2} from './ktx-decode.mjs';
 import {sceneShaders} from './shaders.mjs';
 import {poseScene} from './glb.mjs';
 import {bounds} from './math.mjs';
@@ -33,6 +34,13 @@ export async function createRenderer(canvas,{onError=()=>{}}={}){
  const blank=d.createTexture({size:[1,1],format:'rgba8unorm-srgb',usage:GPUTextureUsage.COPY_DST|GPUTextureUsage.TEXTURE_BINDING});
  d.queue.writeTexture({texture:blank},new Uint8Array([255,255,255,255]),{bytesPerRow:4,rowsPerImage:1},[1,1]);
  async function bitmap(x){
+  if(x.ktx){
+   const {width,height}=x;if(width>d.limits.maxTextureDimension2D||height>d.limits.maxTextureDimension2D)throw Error('超出 GPU 纹理尺寸上限。');
+   const rgba=await decodeKtx2(x),size=[width,height];
+   const tex=d.createTexture({size,format:'rgba8unorm-srgb',usage:GPUTextureUsage.COPY_DST|GPUTextureUsage.TEXTURE_BINDING});
+   try{d.queue.writeTexture({texture:tex},rgba,{bytesPerRow:4*width,rowsPerImage:height},size);return tex;}
+   catch(e){tex.destroy();throw e;}
+  }
   const im=await createImageBitmap(new Blob([x.bytes],{type:x.mime}),{colorSpaceConversion:'default',premultiplyAlpha:'none'});
   let t;
   try{
@@ -53,9 +61,20 @@ export async function createRenderer(canvas,{onError=()=>{}}={}){
   const resources=[];
   try{
    const imgs=new Map(),matBinds=new Map();
+   let decodedTextures=0,ktxTextures=0,textureFallback=0;
+   async function getImage(index){
+    if(index===undefined||index<0)return null;
+    if(!imgs.has(index)){
+     let tex=null;
+     try{tex=await bitmap(model.images[index]);resources.push(tex);decodedTextures++;if(model.images[index].ktx)ktxTextures++;}
+     catch{textureFallback++;}
+     imgs.set(index,tex);
+    }
+    return imgs.get(index);
+   }
    for(const id of new Set(model.primitives.filter(x=>x.topology==='triangles').map(x=>x.material))){
     const m=model.materials[id];let tx=blank;
-    if(m.image>=0){if(!imgs.has(m.image)){const b=await bitmap(model.images[m.image]);imgs.set(m.image,b);resources.push(b);}tx=imgs.get(m.image);}
+    tx=(await getImage(m.image))??(await getImage(m.fallbackImage))??blank;
     matBinds.set(id,materialGroup(m,tx,resources));
    }
    const posed=poseScene(model),b=bounds(posed),records=[];
@@ -73,7 +92,7 @@ export async function createRenderer(canvas,{onError=()=>{}}={}){
      records.push({batch,topology:batch.topology,v,bind,len:batch.count/2});
     }
    }
-   return {model,bounds:b,records,setPose:(clip,time)=>{
+   return {model,bounds:b,records,textureStats:{decodedTextures,ktxTextures,textureFallback},setPose:(clip,time)=>{
     const fresh=poseScene(model,clip,time);
     for(const x of records)d.queue.writeBuffer(x.v,0,packBatch(x.batch,fresh,model.materials,false).vertices);
    },release:()=>{for(const a of resources)a.destroy();}};

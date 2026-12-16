@@ -1265,3 +1265,6 @@ canvas#view:focus-visible {
 @media (max-width:430px) {
   .view-pill { display:none; }
 }
+
+.inspect-link { width:max-content; color:var(--violet-hi); font-size:12px; padding:0 8px; }
+#inspect-asset { text-decoration:none; }

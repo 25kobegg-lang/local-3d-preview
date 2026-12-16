@@ -5,6 +5,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { sample } from '../tests/ktx-fixtures.mjs';
 import { makeFixture, checker, asciiFBX, asciiOBJ, asciiSTL } from '../tests/fixture.mjs';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
@@ -98,7 +99,13 @@ try {
  const playChanged=beforePlay!==active;assert.ok(playChanged);await js("document.querySelector('#play').click()");
  await shot('Fiberbench_Imported_GLB_Animation.png');
  const glb=makeFixture({bufferUri:'parts.bin'}),size=glb.readUint32LE(12);
+ const ktx='basis-etc1s.glb';
+ const comparisons=new Set();
  const cases=[
+  [[ktx,makeFixture({texture:sample('etc1s'),basis:true})]],
+  [['basis-uastc.glb',makeFixture({texture:sample('uastc'),basis:true})]],
+  [['basis-broken.glb',makeFixture({texture:Uint8Array.of(0,1,2,3),basis:true,backup:true})]],
+  [['KTX1-unrecognized.glb',makeFixture({texture:Uint8Array.of(171,75,84,88,32,49,49,187,13,10,26,10),mime:'image/ktx'})]],
   [['small.gltf',glb.subarray(20,20+size)],['parts.bin',glb.subarray(28+size)]],
   [['triangle.fbx',asciiFBX]],[['triangle.stl',asciiSTL]],
   [['triangle.obj',asciiOBJ],['color.mtl','newmtl A\nmap_Kd check.png'],['check.png',checker()]],
@@ -115,6 +122,17 @@ try {
   }
   assert.equal(got.error,'');assert.equal(got.label,primary);
   assert.ok(+got.tri>=1);
+  if(primary.startsWith('basis-')&&!primary.includes('broken')){
+   assert.equal(got.tex,'1（KTX2 1）'); await wait(100);
+   comparisons.add(await shot(null,true));
+   await shot(primary.replace('.glb','.png'));
+  }
+  if(primary==='basis-broken.glb')assert.equal(got.tex,'1');
+  if(primary==='KTX1-unrecognized.glb'){
+   assert.equal(got.tex,'0');
+   assert.match(await js("document.querySelector('#notices').textContent"),/图像格式不支持/);
+   assert.ok(!comparisons.has(await shot(null,true)));
+  }
   if(primary==='triangle.obj')assert.equal(got.tex,'1');
   if(primary==='hair.glb')assert.equal(got.lines,'4,098');
  }
@@ -135,7 +153,7 @@ try {
  await wait(250);await ask('Emulation.setDeviceMetricsOverride',{width:390,height:850,deviceScaleFactor:1,mobile:true});await wait(170);
  const narrow=await js("({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth})");assert.equal(narrow.width,narrow.scroll);
  await shot('Fiberbench_Responsive_390.png');
- const report={adapter,verifiedFiles:cases.map(g=>g[0][0]),widthChanged,leftChanged,orbitChanged,skinChanged,playChanged,stats,localRequests:appRequests.filter(u=>u.startsWith(origin+'/')).map(u=>u.slice(origin.length)),externalAppRequestCount:0,externalImageBlocked:true,cspBlocked,persistence,narrow,exceptions};
+ const report={adapter,verifiedFiles:cases.map(g=>g[0][0]),widthChanged,leftChanged,orbitChanged,skinChanged,playChanged,stats,localRequests:appRequests.filter(u=>u.startsWith(origin+'/')).map(u=>u.slice(origin.length)),ktx2CanvasDiffersFromNoTexture:comparisons.size>0,externalAppRequestCount:0,externalImageBlocked:true,cspBlocked,persistence,narrow,exceptions};
  assert.deepEqual(exceptions,[]);
  await fs.writeFile(path.join(artifacts,'Fiberbench_Browser_QA.json'),JSON.stringify(report,null,2)+'\n');
  console.log(JSON.stringify(report,null,2));await ask('Browser.close').catch(()=>{});
