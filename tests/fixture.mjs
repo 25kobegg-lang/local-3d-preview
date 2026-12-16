@@ -37,8 +37,35 @@ export function makeFixture(opt={}){
  if(opt.badAccessor)doc.accessors[0].count=123456;
  if(opt.extension)doc.extensionsRequired=[opt.extension];
  if(opt.custom)doc.extras={fiberbenchHair:{version:999}};
+ if(opt.modify)opt.modify(doc);
  let jb=Buffer.from(JSON.stringify(doc)),jp=Buffer.alloc((4-jb.length%4)%4,0x20),bn=Buffer.concat(blocks),header=Buffer.alloc(12),jhead=Buffer.alloc(8),bhead=Buffer.alloc(8);
  header.writeUInt32LE(0x46546c67,0);header.writeUInt32LE(2,4);header.writeUInt32LE(12+8+jb.length+jp.length+8+bn.length,8);
  jhead.writeUInt32LE(jb.length+jp.length,0);jhead.writeUInt32LE(0x4e4f534a,4);bhead.writeUInt32LE(bn.length,0);bhead.writeUInt32LE(0x004e4942,4);
  return Buffer.concat([header,jhead,jb,jp,bhead,bn]);
 }
+
+// Synthetic geometry only. No downloadable examples and no user files.
+export const asciiFBX = `; FBX 7.4.0 project file
+FBXHeaderExtension:  {
+	FBXVersion: 7400
+}
+Objects:  {
+	Geometry: 1, "Geometry::Triangle", "Mesh" {
+		Vertices: *9 {
+			a: -1,-1,0,1,-1,0,0,1,0
+		}
+		PolygonVertexIndex: *3 {
+			a: 0,1,-3
+		}
+	}
+	Model: 2, "Model::Triangle", "Mesh" {
+		Version: 232
+	}
+}
+Connections:  {
+	C: "OO",1,2
+	C: "OO",2,0
+}
+`;
+export const asciiOBJ = 'mtllib color.mtl\nv -1 -1 0\nv 1 -1 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 0.5 1\nusemtl A\nf 1/1 2/2 3/3\n';
+export const asciiSTL = 'solid example\nfacet normal 0 0 1\nouter loop\nvertex -1 -1 0\nvertex 1 -1 0\nvertex 0 1 0\nendloop\nendfacet\nendsolid example\n';

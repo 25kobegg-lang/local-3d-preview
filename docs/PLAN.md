@@ -1,3 +1,7 @@
-# Fiberbench 0.1
+# Fiberbench 0.2
 
-Local-only, zero dependencies. New synthetic sampler. Ordered delivery: strict GLB parser and generated test assets; typed-array pose math and standard mesh/line rendering; content-security policy and 127.0.0.1 server; UI plus runtime proof with synthetic imports. No real files in this project; no Git push by this worker. Scope honest on extensions, PBR and platform support.
+Offline asset viewer. Opening the app does not load a model. The demo is programmatic and optional.
+User-selected bytes and optional local sidecars go through in-memory parsers, then the common pose,
+batch and WebGPU pipelines. The loopback server provides only allow-listed static UI and code files.
+No model, texture, screenshot, production profile or project-specific metadata belongs in this tree.
+See README for import support, resource limits, privacy boundaries and reproducible checks.

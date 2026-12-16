@@ -41,11 +41,11 @@
           </svg>
         </span>
         <span class="drop-copy">
-          <strong>打开本地 GLB</strong>
-          <small>拖入或点击 · ≤120 MiB</small>
+          <strong>打开本地模型</strong>
+          <small>模型及附件 · ≤120 MiB</small>
         </span>
       </button>
-      <input id="file" class="visually-hidden" type="file" accept=".glb,model/gltf-binary">
+      <input id="file" class="visually-hidden" type="file" multiple tabindex="-1" aria-label="模型及本地附件">
 
       <div class="nav-group">
         <button type="button" id="demo" class="nav-btn">
@@ -62,7 +62,7 @@
             <rect x="4" y="4" width="16" height="16" rx="3"/>
             <path d="M9.5 9.5l5 5M14.5 9.5l-5 5"/>
           </svg>
-          <span>关闭资产</span>
+          <span>移除当前模型</span>
         </button>
       </div>
     </nav>
@@ -71,7 +71,7 @@
       <div class="env-card">
         <div class="env-top">
           <span class="safe-badge"><i aria-hidden="true"></i>LOCAL ONLY</span>
-          <span class="env-ver">v0.1</span>
+          <span class="env-ver">v0.2</span>
         </div>
         <div class="env-row">
           <span class="env-k">图形引擎</span>
@@ -91,8 +91,9 @@
     <header class="stage-bar">
       <div class="asset-pill">
         <span class="asset-dot" aria-hidden="true"></span>
-        <span class="asset-k">当前资产</span>
+        <button type="button" class="asset-action" id="browse">打开</button>
         <span id="source-name" class="asset-v" aria-live="polite">尚未加载</span>
+        <button type="button" class="asset-action" id="remove" title="从预览移除，不删除原文件" hidden>移除</button>
       </div>
       <div class="view-pill">
         <span class="view-badge">ORTHO</span>
@@ -100,9 +101,11 @@
         <span id="view-state" class="view-mode">初始视角</span>
       </div>
     </header>
+    <div id="startup" class="notice-box">正在启动工作台。如果双击了 index.html，请在解压目录运行 node server.mjs，再到浏览器打开 http://127.0.0.1:8765/ 。</div>
+    <div id="error" class="error-box" role="alert" hidden></div>
 
     <section class="viewport-card" aria-label="3D 主视窗">
-      <canvas id="view" tabindex="0" aria-label="三维模型画布，拖动旋转，滚轮缩放"></canvas>
+      <canvas hidden id="view" tabindex="0" aria-label="三维模型画布，拖动旋转，滚轮缩放"></canvas>
       <div class="viewport-atmosphere" aria-hidden="true"></div>
 
       <!-- Floating Grouped Icon Toolbar (Camera & Orbit) -->
@@ -153,16 +156,18 @@
 
       <div class="vp-hint" aria-hidden="true">拖动旋转 · 滚轮缩放</div>
 
-      <div id="empty" class="empty" hidden>
+      <button type="button" id="empty" class="empty">
         <span class="empty-icon" aria-hidden="true">
           <svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
             <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/>
             <path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/>
           </svg>
         </span>
-        <strong>视口待命</strong>
-        <span>打开本地 GLB 或加载合成示例开始预览</span>
-      </div>
+        <strong id="empty-title">选择本地模型</strong>
+        <span class="formats">GLB · glTF · FBX · OBJ · STL</span>
+        <span>可拖入模型，同时选入 BIN、MTL 和贴图</span>
+        <span>仅本机预览，不上传文件</span>
+      </button>
     </section>
 
     <!-- Bottom Horizontal Animation Timeline Bar (shown when GLB includes animation clips) -->
@@ -227,29 +232,29 @@
       </div>
 
       <label class="switch-row" for="hair-toggle">
-        <span class="switch-label">显示标准 GLB 线段</span>
+        <span class="switch-label">显示线段与毛发</span>
         <input id="hair-toggle" class="switch-input" type="checkbox" checked>
       </label>
 
-      <p class="card-hint">线宽仅用于当前实时视图，不会改写原 GLB 文件。</p>
+      <p class="card-hint">线宽仅用于当前实时视图，不会改写原文件。</p>
     </section>
 
     <!-- Card 2: Asset Overview & Primary Violet Export -->
     <section class="card overview-card">
       <div class="card-head">
         <h2 class="card-title">资产概览</h2>
-        <span class="card-tag">GLB 统计</span>
+        <span class="card-tag">模型统计</span>
       </div>
 
       <dl class="spec-list">
         <div class="spec-row"><dt>三角面</dt><dd id="tri-count">—</dd></div>
         <div class="spec-row"><dt>标准线段</dt><dd id="line-count">—</dd></div>
-        <div class="spec-row"><dt>内嵌贴图</dt><dd id="tex-count">—</dd></div>
+        <div class="spec-row"><dt>底色贴图</dt><dd id="tex-count">—</dd></div>
         <div class="spec-row"><dt>蒙皮骨架</dt><dd id="skin-count">—</dd></div>
       </dl>
 
       <div id="notices" class="notice-box" hidden></div>
-      <div id="error" class="error-box" role="alert" hidden></div>
+
 
       <button type="button" id="shot" class="primary-export" disabled>
         <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">

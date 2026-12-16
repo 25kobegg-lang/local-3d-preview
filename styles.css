@@ -1225,3 +1225,43 @@ canvas#view:focus-visible {
     padding: 7px 2px;
   }
 }
+
+/* Accessible local file entry and a genuinely blank, removable workspace. */
+.asset-action {
+  flex: none;
+  border: 0;
+  padding: 5px 9px;
+  border-radius: 7px;
+  background: var(--violet-soft);
+  color: var(--violet-hi);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.asset-action:hover { color: var(--ink); background: var(--violet-deep); }
+#remove { background: transparent; color: var(--ink-mid); }
+#remove:hover { background: var(--err-bg); color: var(--err); }
+.nav-btn:disabled { opacity: .45; cursor: default; }
+.empty {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: inherit;
+  font-family: inherit;
+  cursor: pointer;
+}
+.empty:hover .empty-icon, .empty:focus-visible .empty-icon {
+  background: var(--violet);
+  color: white;
+  box-shadow: var(--violet-glow);
+}
+.empty .formats { font: 12px/1.8 var(--mono); color: var(--violet-hi); }
+.viewport-card:has(#empty:not([hidden])) :is(.vp-tools,.vp-hint) { visibility:hidden; }
+@media (max-width:880px) {
+  .viewport-card:has(#empty:not([hidden])) { min-height:310px; }
+  .asset-pill { flex:1 1 0; }
+  .asset-action { min-height:34px; }
+  .empty { padding:12px; }
+}
+@media (max-width:430px) {
+  .view-pill { display:none; }
+}

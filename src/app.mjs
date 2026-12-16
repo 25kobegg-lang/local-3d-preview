@@ -1,11 +1,11 @@
 import {createRenderer} from './render.mjs';
-import {parseGLB,MAX_BYTES} from './glb.mjs';
+import {importLocal} from './import.mjs';
 import {synthetic} from './demo.mjs';
 
 const find=id=>document.getElementById(id),canvas=find('view');
 const state={angle:.31,tilt:.12,zoom:1,width:.78,light:1,showHair:true};
-let renderer,asset=null,activeModel=null,handle=0,spinning=false,playing=false,clip=0,time=0,scheduled=false,lastMs=0,drag=null;
-const errors=find('error'),notices=find('notices'),empty=find('empty');
+let loadedName='尚未加载',renderer,asset=null,activeModel=null,handle=0,spinning=false,playing=false,clip=0,time=0,scheduled=false,lastMs=0,drag=null;
+const errors=find('error'),notices=find('notices');
 const setError=x=>{errors.textContent=x??'';errors.hidden=!x;};
 const syncTrack=el=>{const min=+el.min||0,max=+el.max||1,v=+el.value;const pct=max>min?Math.max(0,Math.min(100,((v-min)/(max-min))*100)):0;el.style.setProperty('--pct',pct.toFixed(2)+'%');};
 const total=x=>x.toLocaleString('zh-CN');
@@ -23,45 +23,50 @@ function limits(){
  if(playLabel)playLabel.textContent=playing?'暂停':'播放';else playBtn.textContent=playing?'暂停':'播放';
  playBtn.setAttribute('aria-pressed',String(playing));
 }
+function status(busy=false){
+ find('source-name').textContent=busy?'正在读取本地文件…':loadedName;
+ find('clear').disabled=!busy&&!asset;
+ find('remove').hidden=!busy&&!asset;
+ find('remove').textContent=busy?'取消':'移除';
+ find('empty').hidden=!!asset;
+ canvas.hidden=!asset;
+ find('empty-title').textContent=busy?'正在读取…':'选择本地模型';
+ find('shot').disabled=!asset;
+}
 function clear(){
  handle++;spinning=playing=false;
  asset?.release();asset=null;activeModel=null;lastMs=0;time=0;
- find('spin').setAttribute('aria-pressed','false');empty.hidden=false;find('shot').disabled=true;
- find('source-name').textContent='尚未加载';
+ find('spin').setAttribute('aria-pressed','false');renderer?.clear();
+ loadedName='尚未加载';drag=null;clip=0;find('clip').replaceChildren();
+ notices.textContent='';sayView('初始视角');status();
  for(const id of ['tri-count','line-count','tex-count','skin-count'])find(id).textContent='—';
  notices.hidden=true;setError('');limits();
 }
-async function show(model,label,id=++handle){
- if(!renderer)throw Error('WebGPU 未就绪，无法绘制。');
+async function show(model,label,id){
+ await ready;
+ if(id!==handle)return;
+ if(!renderer)throw Error(gpuError||'WebGPU 未就绪，无法绘制。');
  const built=await renderer.scene(model);
  if(id!==handle){built.release();return;}
  asset?.release();asset=built;activeModel=model;time=0;clip=0;playing=false;spinning=false;lastMs=0;
  state.angle=.26;state.tilt=.12;state.zoom=1;
  find('spin').setAttribute('aria-pressed','false');sayView('初始视角');
- find('source-name').textContent=label;
+ loadedName=label;
  let tri=0,line=0;
  for(const p of model.primitives){if(p.topology==='triangles')tri+=p.indices.length/3;else line+=p.indices.length/2;}
  find('tri-count').textContent=total(tri);find('line-count').textContent=total(line);
  find('tex-count').textContent=total(model.images.length);find('skin-count').textContent=total(model.skins.length);
  find('clip').replaceChildren(...model.clips.map((c,i)=>{const o=document.createElement('option');o.value=String(i);o.textContent=c.name;return o;}));
  notices.textContent=model.warnings.slice(0,6).join('\n');notices.hidden=!model.warnings.length;
- empty.hidden=true;find('shot').disabled=false;setError('');limits();schedule();
+ status();setError('');limits();schedule();
 }
-async function sample(){
- try{await show(synthetic(),'SABLE / 合成纤维试样');}catch(e){setError(String(e.message));}
-}
-async function importFile(f){
- if(!f)return;
+async function openFiles(files=null){
  const id=++handle;
- if(!f.name.toLowerCase().endsWith('.glb')){setError('请选择扩展名是 .glb 的单一文件。');return;}
- if(f.size>MAX_BYTES){setError('文件超出 120 MiB 预览上限。');return;}
- setError('');const prior=find('source-name').textContent;find('source-name').textContent='正在从本地文件读取…';
+ setError('');status(true);
  try{
-  const bytes=await f.arrayBuffer();
-  if(id!==handle)return;
-  const model=parseGLB(bytes);
-  await show(model,f.name,id);
- }catch(e){if(id===handle){find('source-name').textContent=prior;setError(String(e.message));}}
+  const {model,name}=files?await importLocal(files):{model:synthetic(),name:'SABLE / 合成纤维试样'};
+  if(id===handle)await show(model,name,id);
+ }catch(e){if(id===handle){status();setError(e?.message||'无法读取模型，请重新选择本地文件。');}}
 }
 function schedule(){if(!scheduled){scheduled=true;requestAnimationFrame(tick);}}
 function tick(ms){
@@ -76,12 +81,20 @@ function tick(ms){
  }catch(e){spinning=playing=false;setError('GPU 绘制失败：'+e.message);}
  if(spinning||playing)schedule();else lastMs=0;
 }
-find('drop').onclick=()=>find('file').click();
-find('file').onchange=e=>{const f=e.currentTarget.files?.[0];e.currentTarget.value='';importFile(f);};
-function drop(e){e.preventDefault();find('drop').classList.remove('over');const fs=e.dataTransfer?.files;if(fs?.length===1)importFile(fs[0]);else if(fs?.length>1)setError('一次只读取一个 GLB 文件。');}
+for(const key of ['empty','drop','browse'])find(key).onclick=()=>find('file').click();
+find('file').onchange=e=>{
+ const files=Array.from(e.currentTarget.files??[]);
+ e.currentTarget.value='';
+ if(files.length)openFiles(files);
+};
+function drop(e){
+ e.preventDefault();find('drop').classList.remove('over');
+ const files=Array.from(e.dataTransfer?.files??[]);
+ if(files.length)openFiles(files);
+}
 window.addEventListener('dragover',e=>{e.preventDefault();if(e.dataTransfer?.types.includes('Files'))find('drop').classList.add('over');});
 window.addEventListener('drop',drop);find('drop').addEventListener('dragleave',()=>find('drop').classList.remove('over'));
-find('demo').onclick=sample;find('clear').onclick=clear;
+find('demo').onclick=()=>openFiles();find('clear').onclick=find('remove').onclick=clear;
 const widthButtons=[...document.querySelectorAll('[data-width]')];
 const changeWidth=p=>{state.width=+p;const el=find('width');el.value=String(state.width);syncTrack(el);find('width-value').textContent=state.width.toFixed(2)+' px';for(const x of widthButtons)x.setAttribute('aria-pressed',String(+x.dataset.width===state.width));schedule();};
 find('width').oninput=e=>changeWidth(e.target.value);
@@ -108,9 +121,12 @@ async function start(){
   renderer=await createRenderer(canvas,{onError:(e)=>setError(e)});
   const a=renderer.meta;find('gpu').textContent=a.fallback?'WebGPU / 软件设备':'WebGPU / 已连接';
   find('gpu').dataset.vendor=a.vendor;find('gpu').dataset.architecture=a.architecture;find('gpu').dataset.fallback=String(a.fallback);
-  await sample();
- }catch(e){find('gpu').textContent='WebGPU / 不可用';empty.hidden=false;setError(String(e.message));}
+
+ }catch(e){find('gpu').textContent='WebGPU / 不可用';gpuError=String(e.message);setError(gpuError);}
 }
-start();
+let gpuError='';
+find('startup').hidden=true;
+status();limits();
+const ready=start();
 
 

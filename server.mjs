@@ -9,7 +9,7 @@ if(!Number.isInteger(p)||p<1024||p>65535)throw Error('端口须在 1024–65535 
 const csp="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'none'; worker-src 'none'; font-src 'none'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; frame-src 'none'; manifest-src 'none'";
 const allowed=new Map([
  ['/index.html','text/html; charset=utf-8'],['/styles.css','text/css; charset=utf-8'],
- ...['app','math','glb','demo','render','shaders'].map(s=>['/src/'+s+'.mjs','text/javascript; charset=utf-8'])
+ ...['app','math','glb','demo','render','shaders','batches','import','foreign','parsers'].map(s=>['/src/'+s+'.mjs','text/javascript; charset=utf-8'])
 ]);
 const heads={'Content-Security-Policy':csp,'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin','Permissions-Policy':'camera=(), microphone=(), geolocation=(), payment=(), usb=()','Cache-Control':'no-store','X-Frame-Options':'DENY'};
 http.createServer((req,res)=>{

@@ -5,7 +5,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { makeFixture } from '../tests/fixture.mjs';
+import { makeFixture, checker, asciiFBX, asciiOBJ, asciiSTL } from '../tests/fixture.mjs';
 
 const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const artifacts=path.resolve(process.env.FIBERBENCH_QA_OUT??path.join(root,'artifacts'));
@@ -54,11 +54,15 @@ try {
  assert.equal((await fetch(origin+'/src/%2e%2e/tests/fixture.mjs')).status,404);
  await ask('Page.navigate',{url:origin+'/'});
  let ready;
- for(let k=0;k<150;k++){ready=await js("({gpu:document.querySelector('#gpu')?.textContent,error:document.querySelector('#error')?.textContent,source:document.querySelector('#source-name')?.textContent})");if(ready?.error||ready?.source?.includes('SABLE'))break;await wait(80);}
+ for(let k=0;k<150;k++){ready=await js("({gpu:document.querySelector('#gpu')?.textContent,error:document.querySelector('#error')?.textContent,source:document.querySelector('#source-name')?.textContent})");if(ready?.error||ready?.gpu?.includes('WebGPU /'))break;await wait(80);}
  if(ready?.error)throw Error('Browser preview: '+ready.error);
- assert.match(ready.source,/SABLE/);
+ assert.equal(ready.source,'尚未加载');
+ assert.ok(await js("document.querySelector('#view').hidden&&!document.querySelector('#empty').hidden"));
+ await js("document.querySelector('#demo').click()");
+ await wait(360);
+ assert.match(await js("document.querySelector('#source-name').textContent"),/SABLE/);
  const adapter=await js("(()=>{const el=document.querySelector('#gpu');return {...el.dataset}})()");
- assert.equal(adapter.fallback,'false','requires actual GPU for this QA run');
+ if(process.env.FIBERBENCH_QA_SOFTWARE!=='1')assert.equal(adapter.fallback,'false','requires actual GPU for this QA run');
  const shot=async(name,onlyCanvas=false)=>{
   let clip;
   if(onlyCanvas)clip=await js("(()=>{const b=document.querySelector('canvas').getBoundingClientRect();return{x:b.x,y:b.y,width:b.width,height:b.height,scale:1}})()");
@@ -76,6 +80,8 @@ try {
  await wait(160);const right=await shot(null,true);assert.notEqual(left,right);
  await js("document.querySelector('#spin').click()");
  await wait(300);const orbitChanged=right!==(await shot(null,true));assert.ok(orbitChanged);
+ await js("document.querySelector('#clear').click()");
+ assert.ok(await js("document.querySelector('#view').hidden&&!document.querySelector('#empty').hidden&&document.querySelector('#view').width===2"));
  const rootNode=(await ask('DOM.getDocument')).root.nodeId;
  const file=(await ask('DOM.querySelector',{nodeId:rootNode,selector:'#file'})).nodeId;
  await ask('DOM.setFileInputFiles',{nodeId:file,files:[imported]});
@@ -91,6 +97,27 @@ try {
  const beforePlay=await shot(null,true);await js("document.querySelector('#play').click()");await wait(420);const active=await shot(null,true);
  const playChanged=beforePlay!==active;assert.ok(playChanged);await js("document.querySelector('#play').click()");
  await shot('Fiberbench_Imported_GLB_Animation.png');
+ const glb=makeFixture({bufferUri:'parts.bin'}),size=glb.readUint32LE(12);
+ const cases=[
+  [['small.gltf',glb.subarray(20,20+size)],['parts.bin',glb.subarray(28+size)]],
+  [['triangle.fbx',asciiFBX]],[['triangle.stl',asciiSTL]],
+  [['triangle.obj',asciiOBJ],['color.mtl','newmtl A\nmap_Kd check.png'],['check.png',checker()]],
+  [['hair.glb',makeFixture({modify:j=>j.meshes[0].primitives.push(...Array(2048).fill(j.meshes[0].primitives[1]))})]]
+ ];
+ for(const group of cases){
+  const primary=group[0][0];
+  const files=await Promise.all(group.map(async ([name,b])=>{const p=path.join(temp,name);await fs.writeFile(p,b);return p;}));
+  await ask('DOM.setFileInputFiles',{nodeId:file,files});
+  let got;
+  for(let i=0;i<100;i++){
+   got=await js("(()=>{const q=id=>document.querySelector(id).textContent;return {label:q('#source-name'),error:q('#error'),tri:q('#tri-count'),tex:q('#tex-count'),lines:q('#line-count')}})()");
+   if(got.error||got.label===primary)break;await wait(60);
+  }
+  assert.equal(got.error,'');assert.equal(got.label,primary);
+  assert.ok(+got.tri>=1);
+  if(primary==='triangle.obj')assert.equal(got.tex,'1');
+  if(primary==='hair.glb')assert.equal(got.lines,'4,098');
+ }
  const appRequests=requests.map(a=>a.url);
  assert.ok(appRequests.filter(u=>/^https?:/.test(u)).every(u=>u.startsWith(origin+'/')),appRequests.join('\n'));
  await ask('DOM.setFileInputFiles',{nodeId:file,files:[invalid]});
@@ -108,7 +135,7 @@ try {
  await wait(250);await ask('Emulation.setDeviceMetricsOverride',{width:390,height:850,deviceScaleFactor:1,mobile:true});await wait(170);
  const narrow=await js("({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth})");assert.equal(narrow.width,narrow.scroll);
  await shot('Fiberbench_Responsive_390.png');
- const report={adapter,widthChanged,leftChanged,orbitChanged,skinChanged,playChanged,stats,localRequests:appRequests.filter(u=>u.startsWith(origin+'/')).map(u=>u.slice(origin.length)),externalAppRequestCount:0,externalImageBlocked:true,cspBlocked,persistence,narrow,exceptions};
+ const report={adapter,verifiedFiles:cases.map(g=>g[0][0]),widthChanged,leftChanged,orbitChanged,skinChanged,playChanged,stats,localRequests:appRequests.filter(u=>u.startsWith(origin+'/')).map(u=>u.slice(origin.length)),externalAppRequestCount:0,externalImageBlocked:true,cspBlocked,persistence,narrow,exceptions};
  assert.deepEqual(exceptions,[]);
  await fs.writeFile(path.join(artifacts,'Fiberbench_Browser_QA.json'),JSON.stringify(report,null,2)+'\n');
  console.log(JSON.stringify(report,null,2));await ask('Browser.close').catch(()=>{});

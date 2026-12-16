@@ -9,7 +9,15 @@ const int=(x,n)=>Number.isInteger(x)&&x>=0&&x<=n;
 const slot=(a,i,what)=>int(i,a.length-1)?a[i]:E(what+'引用无效。');
 const checkNumber=(x,limit=1e8)=>Number.isFinite(x)&&Math.abs(x)<=limit;
 const vec=(x,n,def)=>x===undefined?[...def]:Array.isArray(x)&&x.length===n&&x.every(v=>checkNumber(v))?[...x]:E('变换或材质的向量无效。');
-const list=(x,n=4096)=>x===undefined?[]:Array.isArray(x)&&x.length<=n?x:E('场景列表无效或过大。');
+// Collection ceilings are independent from cumulative decoded data / draw budgets.
+const list=(x,n,path)=>{
+ if(x===undefined)return [];
+ if(!Array.isArray(x))E(path+' 必须是数组，实际类型为 '+(x===null?'null':typeof x)+'。');
+ if(x.length>n)E(path+' 有 '+x.length+' 项，超过 '+n+' 项上限。请合并同材质网格或分批导出。');
+ return x;
+};
+const MAX_NODES=65536,MAX_RECORDS=262144,MAX_PARTS=131072;
+export const MAX_META=48*1024*1024;
 const clamp01=x=>Math.min(1,Math.max(0,x));
 const matscale=(x,def)=>x===undefined?def:checkNumber(x)?clamp01(x):E('材质参数无效。');
 const normalize=(x,t)=>{
@@ -29,7 +37,8 @@ function unpack(payload){
   let bytes=raw.subarray(off,off+size);
   if(count===0&&type!==0x4e4f534a)E('GLB 第一个数据块必须是 JSON。');
   if(type===0x4e4f534a){
-   if(j||size>12*1024*1024)E('GLB JSON 数据块不合法。');
+   if(j)E('GLB JSON 数据块重复。');
+   if(size>MAX_META)E('GLB JSON 元数据过大：'+size+' 字节，限 '+MAX_META+' 字节。');
    try{j=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));}catch{E('GLB JSON 无法解析。');}
   }
   if(type===0x004e4942){if(b||count!==1)E('GLB 二进制数据块顺序错误。');b=bytes;}
@@ -38,7 +47,7 @@ function unpack(payload){
  if(!j||typeof j!=='object'||typeof j.asset?.version!=='string'||j.asset.version.split('.')[0]!=='2')E('GLB 缺少有效 glTF 2.0 资产版本。');
  return {j,b:b??new Uint8Array(0)};
 }
-function imageDimensions(b,mime){
+export function imageDimensions(b,mime){
  const u=new DataView(b.buffer,b.byteOffset,b.byteLength);
  if(mime==='image/png'){
   if(b.length<33||u.getUint32(0)!==0x89504e47||u.getUint32(4)!==0x0d0a1a0a||u.getUint32(12)!==0x49484452)E('内嵌 PNG 格式不正确。');
@@ -82,7 +91,7 @@ function makeIndices(raw,mode,n){
   return o;
  }
 }
-function derivedNormals(p,ix){
+export function derivedNormals(p,ix){
  const out=new Float32Array(p.length);
  for(let j=0;j<ix.length;j+=3){
   const a=ix[j]*3,b=ix[j+1]*3,c=ix[j+2]*3,x=p[b]-p[a],y=p[b+1]-p[a+1],z=p[b+2]-p[a+2],u=p[c]-p[a],v=p[c+1]-p[a+1],w=p[c+2]-p[a+2];
@@ -92,14 +101,19 @@ function derivedNormals(p,ix){
  return out;
 }
 export function parseGLB(payload,{hairAdapters={}}={}){
- const {j,b}=unpack(payload),warnings=new Set();let decoded=0;
+ return parseDocument(unpack(payload),{hairAdapters});
+}
+export function parseDocument({j,b},{hairAdapters={}}={}){
+ if(!j||typeof j!=='object'||j.asset?.version!=='2.0')E('需要有效的 glTF 2.0 文件。');
+ if(!(b instanceof Uint8Array)||b.length>MAX_BYTES)E('无效或过大的模型缓冲区。');
+ const warnings=new Set();let decoded=0;
  const supported=['KHR_materials_unlit'];
- for(const n of list(j.extensionsRequired,40))if(!supported.includes(n))E('未支持的必需扩展：'+String(n).slice(0,70)+'。请导出标准无压缩 GLB。');
- for(const n of list(j.extensionsUsed,40))if(!supported.includes(n))warnings.add('非必需扩展未应用：'+String(n).slice(0,70));
- const buffs=list(j.buffers,1);
+ for(const n of list(j.extensionsRequired,128,'extensionsRequired'))if(!supported.includes(n))E('未支持的必需扩展：'+String(n).slice(0,70)+'。请导出标准无压缩 GLB。');
+ for(const n of list(j.extensionsUsed,128,'extensionsUsed'))if(!supported.includes(n))warnings.add('非必需扩展未应用：'+String(n).slice(0,70));
+ const buffs=list(j.buffers,1,'buffers');
  if(buffs.some(x=>x.uri!==undefined))E('发现外部缓冲区链接；仅支持 GLB 内嵌二进制。');
  if(buffs.length&&!int(buffs[0].byteLength,b.length))E('GLB 内嵌缓冲区长度无效。');
- const viewDefs=list(j.bufferViews,8000),accDefs=list(j.accessors,8000),cache=new Map();
+ const viewDefs=list(j.bufferViews,MAX_RECORDS,'bufferViews'),accDefs=list(j.accessors,MAX_RECORDS,'accessors'),cache=new Map();
  const getView=i=>{
   const v=slot(viewDefs,i,'缓冲区');const start=v.byteOffset??0,L=v.byteLength;
   if(v.buffer!==0||!int(start,b.length)||!int(L,b.length-start)||start+L>(buffs[0]?.byteLength??0))E('缓冲区范围越界。');
@@ -134,7 +148,7 @@ export function parseGLB(payload,{hairAdapters={}}={}){
   cache.set(key,out);return out;
  }
  let totalPixels=0;
- const images=list(j.images,128).map(o=>{
+ const images=list(j.images,1024,'images').map(o=>{
   let bytes,mime=o.mimeType;
   if(o.uri!==undefined){
    if(typeof o.uri!=='string')E('图像链接无效。');
@@ -147,8 +161,8 @@ export function parseGLB(payload,{hairAdapters={}}={}){
   if(!width||!height||width>8192||height>8192||totalPixels>80_000_000)E('内嵌纹理尺寸或总像素超过本工作台限制。');
   return {mime,bytes,width,height};
  });
- const samplers=list(j.samplers,128),textures=list(j.textures,128);
- const materials=list(j.materials,4096).map(o=>{
+ const samplers=list(j.samplers,8192,'samplers'),textures=list(j.textures,8192,'textures');
+ const materials=list(j.materials,16384,'materials').map(o=>{
   let p=o.pbrMetallicRoughness??{},image=-1,sampler={},alpha=o.alphaMode??'OPAQUE';
   if(p.baseColorTexture){
    if((p.baseColorTexture.texCoord??0)!==0)warnings.add('仅 TEXCOORD_0 用于底色纹理。');
@@ -161,7 +175,7 @@ export function parseGLB(payload,{hairAdapters={}}={}){
  });
  const defaultMat=materials.length;
  materials.push({factor:[.68,.71,.77,1],image:-1,sampler:{},rough:.6,metal:0,alpha:'OPAQUE',unlit:false,cut:.5});
- const nodes=list(j.nodes,3500).map(o=>({children:list(o.children,3500),mesh:o.mesh,skin:o.skin,
+ const nodes=list(j.nodes,MAX_NODES,'nodes').map((o,i)=>({children:list(o?.children,MAX_NODES,'nodes['+i+'].children'),mesh:o.mesh,skin:o.skin,
   t:vec(o.translation,3,[0,0,0]),r:vec(o.rotation,4,[0,0,0,1]),s:vec(o.scale,3,[1,1,1]),matrix:o.matrix===undefined?null:vec(o.matrix,16,[])}));
  const parents=new Int32Array(nodes.length).fill(-1);
  nodes.forEach((n,p)=>n.children.forEach(i=>{slot(nodes,i,'节点');if(parents[i]>=0)E('节点多父级或循环引用。');parents[i]=p;}));
@@ -170,17 +184,21 @@ export function parseGLB(payload,{hairAdapters={}}={}){
  parents.forEach((p,i)=>{if(p<0)enter.push(i);});
  for(let at=0;at<enter.length;at++){const x=enter[at];if(rootsSeen[x])E('节点重复。');rootsSeen[x]=1;order.push(x);for(const i of nodes[x].children)enter.push(i);}
  if(order.length!==nodes.length)E('节点存在循环引用。');
- const scenes=list(j.scenes,256),scene=scenes.length?slot(scenes,j.scene??0,'场景'):null,active=new Set(scene?list(scene.nodes,3500):order.filter(i=>parents[i]<0));
+ const scenes=list(j.scenes,1024,'scenes'),scene=scenes.length?slot(scenes,j.scene??0,'场景'):null,active=new Set(scene?list(scene.nodes,MAX_NODES,'scenes['+(j.scene??0)+'].nodes'):order.filter(i=>parents[i]<0));
  for(const n of active){for(const c of slot(nodes,n,'场景节点').children)active.add(c);}
- const skins=list(j.skins,256).map(s=>{
-  const joints=list(s.joints,1024);if(!joints.length)E('蒙皮缺少骨骼。');
+ let jointTotal=0,trackTotal=0;
+ const skins=list(j.skins,2048,'skins').map((s,i)=>{
+  const joints=list(s.joints,8192,'skins['+i+'].joints');
+  jointTotal+=joints.length;if(jointTotal>131072)E('关节引用总量超过 131072。');
+  if(!joints.length)E('蒙皮缺少骨骼。');
   for(const i of joints)slot(nodes,i,'蒙皮关节');
   let a=s.inverseBindMatrices===undefined?null:acc(s.inverseBindMatrices,'MAT4');
   if(a&&a.length!==joints.length*16)E('逆绑定矩阵与关节数量不一致。');
   return {joints,ib:joints.map((_,i)=>a?a.subarray(i*16,i*16+16):I())};
  });
- const meshes=list(j.meshes,4096),primitives=[];let numPos=0,numIndex=0;
+ const meshes=list(j.meshes,MAX_NODES,'meshes'),primitives=[];let numPos=0,numIndex=0,parts=0;
  const parsePrimitive=(o,ni,si)=>{
+  if(++parts>MAX_PARTS)E('绘制分段合计超过 '+MAX_PARTS+'，请合并同材质零件。');
   let a=o.attributes??{},tag=o.mode??4;
   if(!int(tag,6))E('未知绘制拓扑。');
   if(tag===0){warnings.add('POINTS 目前不显示。');return;}
@@ -205,7 +223,7 @@ export function parseGLB(payload,{hairAdapters={}}={}){
   const material=o.material??defaultMat;slot(materials,material,'材质');
   primitives.push({topology:mode,node:ni,skin:si,pos,normal,uv,color,colorComponents:cn,indices,material,joints,weights});
  };
- for(const ni of active){const v=nodes[ni];if(v.mesh!==undefined)for(const o of list(slot(meshes,v.mesh,'网格').primitives,1024))parsePrimitive(o,ni,v.skin);}
+ for(const ni of active){const v=nodes[ni];if(v.mesh!==undefined)for(const o of list(slot(meshes,v.mesh,'网格').primitives,MAX_PARTS,'meshes['+v.mesh+'].primitives'))parsePrimitive(o,ni,v.skin);}
  const meta=j.extras?.fiberbenchHair;
  if(meta){
   const k=meta.adapter;
@@ -213,12 +231,13 @@ export function parseGLB(payload,{hairAdapters={}}={}){
    // Only an explicitly supplied local module callback can translate well-documented extras.
    // The GLB never supplies executable code. The callback returns validated glTF primitive descriptors.
    const jobs=hairAdapters[k]({meta,document:j});
-   for(const v of list(jobs,256)){slot(nodes,v.node,'适配节点');parsePrimitive({...v.primitive,mode:v.primitive.mode??1},v.node,nodes[v.node].skin);}
+   for(const v of list(jobs,MAX_PARTS,'hairAdapter.primitives')){slot(nodes,v.node,'适配节点');parsePrimitive({...v.primitive,mode:v.primitive.mode??1},v.node,nodes[v.node].skin);}
   }else warnings.add('发现自定义毛发数据；没有注册支持该格式的适配器，仅显示标准网格/线段。');
  }
- const clips=list(j.animations,128).map((a,i)=>{
-  const sam=list(a.samplers,4096),tracks=[];let duration=0;
-  for(const c of list(a.channels,4096)){
+ const clips=list(j.animations,1024,'animations').map((a,i)=>{
+  const sam=list(a.samplers,MAX_NODES,'animations['+i+'].samplers'),tracks=[];let duration=0;
+  for(const c of list(a.channels,MAX_NODES,'animations['+i+'].channels')){
+   if(++trackTotal>131072)E('动画通道合计超过 131072。');
    const path=c.target?.path;
    if(!['translation','rotation','scale'].includes(path)){warnings.add('变形权重动画尚不播放。');continue;}
    const nid=c.target.node;const n=slot(nodes,nid,'动画目标');

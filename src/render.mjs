@@ -2,29 +2,8 @@ import {sceneShaders} from './shaders.mjs';
 import {poseScene} from './glb.mjs';
 import {bounds} from './math.mjs';
 
-const half=(x)=>Math.min(1,Math.max(0,x));
+import {drawBatches,packBatch} from './batches.mjs';
 const aim=(v,d=0)=>Number.isFinite(v)?v:d;
-const rgba=[1,1,1,1];
-function solidArray(o){
- const n=o.pos.length/3,b=new Float32Array(n*12);
- for(let i=0;i<n;i++){
-  const z=i*12;b.set(o.pos.subarray(i*3,i*3+3),z);
-  if(o.normal)b.set(o.normal.subarray(i*3,i*3+3),z+3);else b[z+5]=1;
-  if(o.uv)b.set(o.uv.subarray(i*2,i*2+2),z+6);
-  if(o.color){for(let j=0;j<4;j++)b[z+8+j]=j<o.colorComponents?half(o.color[i*o.colorComponents+j]):1;}
-  else b.set(rgba,z+8);
- }
- return b;
-}
-function hairArray(o,mat){
- const n=o.indices.length/2,b=new Float32Array(n*14);
- for(let i=0;i<n;i++){
-  const k=i*14,l=o.indices[i*2],r=o.indices[i*2+1];
-  b.set(o.pos.subarray(l*3,l*3+3),k);b.set(o.pos.subarray(r*3,r*3+3),k+3);
-  for(let v=0;v<2;v++){const id=v?r:l;for(let c=0;c<4;c++)b[k+6+v*4+c]=(o.color&&c<o.colorComponents?half(o.color[id*o.colorComponents+c]):1)*mat.factor[c];}
- }
- return b;
-}
 export async function createRenderer(canvas,{onError=()=>{}}={}){
  if(!navigator.gpu)throw Error('此浏览器没有可用的 WebGPU。请在本机 Chrome 或 Edge 打开 localhost 页面。');
  const adapter=await navigator.gpu.requestAdapter({powerPreference:'high-performance'});
@@ -49,7 +28,7 @@ export async function createRenderer(canvas,{onError=()=>{}}={}){
  ]);
  const un=d.createBuffer({size:64,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
  const group0=[solid,hair,post].map(p=>d.createBindGroup({layout:p.getBindGroupLayout(0),entries:[{binding:0,resource:{buffer:un}}]}));
- function upload(a,use,name){if(a.byteLength>d.limits.maxBufferSize||((use&GPUBufferUsage.STORAGE)!==0&&a.byteLength>d.limits.maxStorageBufferBindingSize))throw Error('此 GPU 缓冲区上限不足，试试较小的 GLB。');
+ function upload(a,use,name){if(a.byteLength>d.limits.maxBufferSize||((use&GPUBufferUsage.STORAGE)!==0&&a.byteLength>d.limits.maxStorageBufferBindingSize))throw Error('此 GPU 缓冲区上限不足，试试较小的模型。');
   const p=d.createBuffer({label:name,size:a.byteLength,usage:use|GPUBufferUsage.COPY_DST});d.queue.writeBuffer(p,0,a);return p;}
  const blank=d.createTexture({size:[1,1],format:'rgba8unorm-srgb',usage:GPUTextureUsage.COPY_DST|GPUTextureUsage.TEXTURE_BINDING});
  d.queue.writeTexture({texture:blank},new Uint8Array([255,255,255,255]),{bytesPerRow:4,rowsPerImage:1},[1,1]);
@@ -80,19 +59,23 @@ export async function createRenderer(canvas,{onError=()=>{}}={}){
     matBinds.set(id,materialGroup(m,tx,resources));
    }
    const posed=poseScene(model),b=bounds(posed),records=[];
-   posed.forEach((o,i)=>{
-    if(o.topology==='triangles'){
-     const v=upload(solidArray(o),GPUBufferUsage.VERTEX,'mesh vertex data'),ix=upload(o.indices,GPUBufferUsage.INDEX,'mesh indices');
-     resources.push(v,ix);records.push({id:i,topology:o.topology,v,ix,len:o.indices.length,bind:matBinds.get(o.material)});
+   for(const batch of drawBatches(posed)){
+    const {vertices,indices}=packBatch(batch,posed,model.materials);
+    const mesh=batch.topology==='triangles';
+    const v=upload(vertices,mesh?GPUBufferUsage.VERTEX:GPUBufferUsage.STORAGE,mesh?'mesh vertex data':'source line segments');
+    resources.push(v);
+    if(mesh){
+     const ix=upload(indices,GPUBufferUsage.INDEX,'mesh indices');
+     resources.push(ix);
+     records.push({batch,topology:batch.topology,v,ix,len:indices.length,bind:matBinds.get(batch.material)});
     }else{
-     const v=upload(hairArray(o,model.materials[o.material]),GPUBufferUsage.STORAGE,'source line segments');
-     resources.push(v);const bind=d.createBindGroup({layout:hair.getBindGroupLayout(1),entries:[{binding:3,resource:{buffer:v}}]});
-     records.push({id:i,topology:o.topology,v,bind,len:o.indices.length/2});
+     const bind=d.createBindGroup({layout:hair.getBindGroupLayout(1),entries:[{binding:3,resource:{buffer:v}}]});
+     records.push({batch,topology:batch.topology,v,bind,len:batch.count/2});
     }
-   });
+   }
    return {model,bounds:b,records,setPose:(clip,time)=>{
     const fresh=poseScene(model,clip,time);
-    for(const x of records){const o=fresh[x.id];d.queue.writeBuffer(x.v,0,x.topology==='triangles'?solidArray(o):hairArray(o,model.materials[o.material]));}
+    for(const x of records)d.queue.writeBuffer(x.v,0,packBatch(x.batch,fresh,model.materials,false).vertices);
    },release:()=>{for(const a of resources)a.destroy();}};
   }catch(e){for(const a of resources)a.destroy();throw e;}
  }
@@ -137,6 +120,10 @@ export async function createRenderer(canvas,{onError=()=>{}}={}){
   q.setPipeline(post);q.setBindGroup(0,group0[2]);q.setBindGroup(1,f.compose);q.draw(3);q.end();
   d.queue.submit([cmd.finish()]);
  }
- return {scene,draw,meta,png:(asset,state)=>{draw(state,asset);return canvas.toDataURL('image/png');},wait:()=>d.queue.onSubmittedWorkDone()};
+ function clear(){
+  if(rt)for(const target of [rt.body,rt.hair,rt.reveal,rt.depth])target.texture.destroy();
+  rt=null;canvas.width=2;canvas.height=2;
+ }
+ return {scene,draw,meta,clear,png:(asset,state)=>{draw(state,asset);return canvas.toDataURL('image/png');},wait:()=>d.queue.onSubmittedWorkDone()};
 }
 

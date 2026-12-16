@@ -35,3 +35,26 @@ test('unknown mandatory extensions reject instead of silently dropping a mesh',(
 test('unsupported custom metadata stays inactive and generates a clear note',()=>{
  const doc=parseGLB(makeFixture({custom:true}));assert.ok(doc.warnings.some(x=>x.includes('自定义')));
 });
+
+test('large scenes now identify exact collection limits and retain animated hair',()=>{
+ const doc=parseGLB(makeFixture({modify:j=>{
+  j.nodes.push(...Array.from({length:4050},()=>({})));
+  j.nodes[0].children = Array.from({length:4051},(_,i)=>i===0?1:i+2);
+  const p=j.meshes[0].primitives; p.push(...Array(1800).fill(p[1]));
+  j.accessors.push(...Array(8100).fill({}));
+  j.bufferViews.push(...Array(8100).fill({}));
+  j.textures.push(...Array(130).fill({source:0}));
+ }}));
+ assert.equal(doc.nodes.length,4053);
+ assert.equal(doc.primitives.length,1802);
+ const f=poseScene(doc,0,1);
+ near(f.at(-1).pos[7],.72+.45);
+});
+test('invalid collections give exact path, count and cause, not a generic or path-bearing error',()=>{
+ const parse=modify=>()=>parseGLB(makeFixture({modify}));
+ assert.throws(parse(j=>{j.nodes[1].children='sensitive-value';}),e=>/nodes\[1\]\.children.*数组/.test(e.message)&&!e.message.includes('sensitive-value'));
+ assert.throws(parse(j=>{j.animations[0].channels={};}),/animations\[0\]\.channels.*数组/);
+ assert.throws(parse(j=>{j.nodes=Array(65537).fill({});}),/nodes.*65537.*65536/);
+ assert.throws(parse(j=>{j.buffers.push({byteLength:5});}),/buffers.*2.*1/);
+ assert.throws(parse(j=>{j.meshes[0].primitives={};}),/meshes\[0\]\.primitives.*数组/);
+});

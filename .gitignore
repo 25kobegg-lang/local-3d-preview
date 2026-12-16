@@ -19,3 +19,13 @@ coverage/
 *.bak
 *.tmp
 
+*.mtl
+*.obj
+*.stl
+*.tga
+*.tif
+*.tiff
+*.dds
+*.ktx2
+*.hdr
+*.exr
