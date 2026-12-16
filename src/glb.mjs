@@ -1,0 +1,282 @@
+import {I,mul,trs,slerp,normalMatrix,unit} from './math.mjs';
+
+export const MAX_BYTES=120*1024*1024;
+const MAX_DECODED=168*1024*1024,MAX_ELEMENTS=12_000_000;
+const TYPES={SCALAR:1,VEC2:2,VEC3:3,VEC4:4,MAT4:16};
+const FORMATS={5120:[1,'getInt8'],5121:[1,'getUint8'],5122:[2,'getInt16'],5123:[2,'getUint16'],5125:[4,'getUint32'],5126:[4,'getFloat32']};
+const E=x=>{throw Error(x)};
+const int=(x,n)=>Number.isInteger(x)&&x>=0&&x<=n;
+const slot=(a,i,what)=>int(i,a.length-1)?a[i]:E(what+'引用无效。');
+const checkNumber=(x,limit=1e8)=>Number.isFinite(x)&&Math.abs(x)<=limit;
+const vec=(x,n,def)=>x===undefined?[...def]:Array.isArray(x)&&x.length===n&&x.every(v=>checkNumber(v))?[...x]:E('变换或材质的向量无效。');
+const list=(x,n=4096)=>x===undefined?[]:Array.isArray(x)&&x.length<=n?x:E('场景列表无效或过大。');
+const clamp01=x=>Math.min(1,Math.max(0,x));
+const matscale=(x,def)=>x===undefined?def:checkNumber(x)?clamp01(x):E('材质参数无效。');
+const normalize=(x,t)=>{
+ switch(t){case 5120:return Math.max(x/127,-1);case 5121:return x/255;case 5122:return Math.max(x/32767,-1);case 5123:return x/65535;default:E('不支持的归一化属性类型。');}
+};
+
+function unpack(payload){
+ const raw=payload instanceof ArrayBuffer?new Uint8Array(payload):ArrayBuffer.isView(payload)?new Uint8Array(payload.buffer,payload.byteOffset,payload.byteLength):E('需要 GLB 文件字节。');
+ if(raw.length<20||raw.length>MAX_BYTES)E('GLB 文件无效或超出 120 MiB 上限。');
+ const d=new DataView(raw.buffer,raw.byteOffset,raw.byteLength);
+ if(d.getUint32(0,true)!==0x46546c67||d.getUint32(4,true)!==2||d.getUint32(8,true)!==raw.length)E('GLB 文件头不正确：要求 glTF 二进制 2.0。');
+ let off=12,j=null,b=null,count=0;
+ while(off<raw.length){
+  if(off+8>raw.length||count>128)E('GLB 数据块头损坏。');
+  const size=d.getUint32(off,true),type=d.getUint32(off+4,true);off+=8;
+  if(size%4||off+size>raw.length)E('GLB 数据块长度错误。');
+  let bytes=raw.subarray(off,off+size);
+  if(count===0&&type!==0x4e4f534a)E('GLB 第一个数据块必须是 JSON。');
+  if(type===0x4e4f534a){
+   if(j||size>12*1024*1024)E('GLB JSON 数据块不合法。');
+   try{j=JSON.parse(new TextDecoder('utf-8',{fatal:true}).decode(bytes));}catch{E('GLB JSON 无法解析。');}
+  }
+  if(type===0x004e4942){if(b||count!==1)E('GLB 二进制数据块顺序错误。');b=bytes;}
+  off+=size;count++;
+ }
+ if(!j||typeof j!=='object'||typeof j.asset?.version!=='string'||j.asset.version.split('.')[0]!=='2')E('GLB 缺少有效 glTF 2.0 资产版本。');
+ return {j,b:b??new Uint8Array(0)};
+}
+function imageDimensions(b,mime){
+ const u=new DataView(b.buffer,b.byteOffset,b.byteLength);
+ if(mime==='image/png'){
+  if(b.length<33||u.getUint32(0)!==0x89504e47||u.getUint32(4)!==0x0d0a1a0a||u.getUint32(12)!==0x49484452)E('内嵌 PNG 格式不正确。');
+  return [u.getUint32(16),u.getUint32(20)];
+ }
+ if(mime==='image/jpeg'){
+  if(b[0]!==255||b[1]!==216)E('内嵌 JPEG 格式不正确。');
+  for(let p=2,steps=0;p+9<b.length&&steps<4096;steps++){
+   if(b[p++]!==255)break;while(p<b.length&&b[p]===255)p++;
+   const mark=b[p++];if(mark===0xd9||mark===0xda)break;
+   if(mark===0x01||(mark>=0xd0&&mark<=0xd7))continue;
+   if(p+2>b.length)break;
+   const len=u.getUint16(p);if(len<2||p+len>b.length)break;
+   if([0xc0,0xc1,0xc2,0xc3,0xc5,0xc6,0xc7,0xc9,0xca,0xcb,0xcd,0xce,0xcf].includes(mark)&&len>=8)return [u.getUint16(p+5),u.getUint16(p+3)];
+   p+=len;
+  }
+  E('无法读取内嵌 JPEG 尺寸。');
+ }
+ E('只支持嵌入 PNG 或 JPEG；不读取其他图像格式。');
+}
+function makeIndices(raw,mode,n){
+ const ix=raw??Uint32Array.from({length:n},(_,i)=>i);
+ for(const i of ix)if(!int(i,n-1))E('网格索引越界。');
+ if(mode===4||mode===1){
+  if(ix.length%(mode===4?3:2))E('网格索引长度和拓扑不匹配。');
+  return ix;
+ }
+ let o;
+ if(mode===2||mode===3){
+  if(ix.length<2)return new Uint32Array();
+  o=new Uint32Array((ix.length-1+(mode===2?1:0))*2);
+  for(let j=0;j<o.length/2;j++){o[2*j]=ix[j];o[2*j+1]=ix[(j+1)%ix.length];}
+  return o;
+ }
+ if(mode===5||mode===6){
+  if(ix.length<3)return new Uint32Array();o=new Uint32Array((ix.length-2)*3);
+  for(let j=0;j<ix.length-2;j++){
+   if(mode===6){o.set([ix[0],ix[j+1],ix[j+2]],j*3);continue;}
+   o.set([ix[j+j%2],ix[j+1-j%2],ix[j+2]],j*3);
+  }
+  return o;
+ }
+}
+function derivedNormals(p,ix){
+ const out=new Float32Array(p.length);
+ for(let j=0;j<ix.length;j+=3){
+  const a=ix[j]*3,b=ix[j+1]*3,c=ix[j+2]*3,x=p[b]-p[a],y=p[b+1]-p[a+1],z=p[b+2]-p[a+2],u=p[c]-p[a],v=p[c+1]-p[a+1],w=p[c+2]-p[a+2];
+  for(const k of [a,b,c]){out[k]+=y*w-z*v;out[k+1]+=z*u-x*w;out[k+2]+=x*v-y*u;}
+ }
+ for(let j=0;j<out.length;j+=3){let d=Math.hypot(out[j],out[j+1],out[j+2]);if(d>1e-9){out[j]/=d;out[j+1]/=d;out[j+2]/=d;}else out[j+2]=1;}
+ return out;
+}
+export function parseGLB(payload,{hairAdapters={}}={}){
+ const {j,b}=unpack(payload),warnings=new Set();let decoded=0;
+ const supported=['KHR_materials_unlit'];
+ for(const n of list(j.extensionsRequired,40))if(!supported.includes(n))E('未支持的必需扩展：'+String(n).slice(0,70)+'。请导出标准无压缩 GLB。');
+ for(const n of list(j.extensionsUsed,40))if(!supported.includes(n))warnings.add('非必需扩展未应用：'+String(n).slice(0,70));
+ const buffs=list(j.buffers,1);
+ if(buffs.some(x=>x.uri!==undefined))E('发现外部缓冲区链接；仅支持 GLB 内嵌二进制。');
+ if(buffs.length&&!int(buffs[0].byteLength,b.length))E('GLB 内嵌缓冲区长度无效。');
+ const viewDefs=list(j.bufferViews,8000),accDefs=list(j.accessors,8000),cache=new Map();
+ const getView=i=>{
+  const v=slot(viewDefs,i,'缓冲区');const start=v.byteOffset??0,L=v.byteLength;
+  if(v.buffer!==0||!int(start,b.length)||!int(L,b.length-start)||start+L>(buffs[0]?.byteLength??0))E('缓冲区范围越界。');
+  return {v,data:new DataView(b.buffer,b.byteOffset+start,L),bytes:b.subarray(start,start+L)};
+ };
+ function readAt(reader,type,arity,count,offset,stride,out){
+  const fmt=FORMATS[type], [unit,fn]=fmt;
+  if(!int(offset,reader.byteLength)||!int(stride,252)||stride<arity*unit||stride%unit||
+   (count&&offset+(count-1)*stride+arity*unit>reader.byteLength))E('访问器数据长度越界。');
+  for(let r=0;r<count;r++)for(let c=0;c<arity;c++)out[r*arity+c]=reader[fn](offset+r*stride+c*unit,true);
+ }
+ function acc(i,expected,mode='float'){
+  const d=slot(accDefs,i,'访问器'),key=i+':'+mode;
+  if(expected&&d.type!==expected)E('访问器属性维度不符：'+expected+'。');
+  if(cache.has(key))return cache.get(key);
+  const arity=TYPES[d.type],fmt=FORMATS[d.componentType],len=arity*d.count,t=d.componentType;
+  if(!arity||!fmt||!int(d.count,MAX_ELEMENTS)||!d.count||len>MAX_ELEMENTS||decoded+len*4>MAX_DECODED)E('访问器属性类型或长度超限。');
+  if(mode==='uint'&&(![5121,5123,5125].includes(t)||d.normalized))E('索引属性必须是未归一化的无符号整数。');
+  const out=mode==='uint'?new Uint32Array(len):new Float32Array(len); decoded+=len*4;
+  if(d.bufferView!==undefined){const q=getView(d.bufferView);readAt(q.data,t,arity,d.count,d.byteOffset??0,q.v.byteStride??arity*fmt[0],out);}
+  if(d.sparse){
+   const s=d.sparse,n=s.count,it=s.indices?.componentType;
+   if(!int(n,d.count)||!n||![5121,5123,5125].includes(it))E('稀疏访问器无效。');
+   const ib=getView(s.indices.bufferView),vb=getView(s.values?.bufferView);
+   const ix=new Uint32Array(n),vals=mode==='uint'?new Uint32Array(n*arity):new Float32Array(n*arity);
+   readAt(ib.data,it,1,n,s.indices.byteOffset??0,FORMATS[it][0],ix);
+   readAt(vb.data,t,arity,n,s.values.byteOffset??0,arity*fmt[0],vals);
+   for(let k=0,last=-1;k<n;k++){if(ix[k]<=last||ix[k]>=d.count)E('稀疏访问器索引顺序或范围无效。');last=ix[k];out.set(vals.subarray(k*arity,(k+1)*arity),arity*last);}
+  }
+  if(d.normalized)for(let j=0;j<out.length;j++)out[j]=normalize(out[j],t);
+  if(mode!=='uint')for(const x of out)if(!checkNumber(x))E('模型包含无效或超范围的浮点数。');
+  cache.set(key,out);return out;
+ }
+ let totalPixels=0;
+ const images=list(j.images,128).map(o=>{
+  let bytes,mime=o.mimeType;
+  if(o.uri!==undefined){
+   if(typeof o.uri!=='string')E('图像链接无效。');
+   const p=/^data:(image\/(?:png|jpeg));base64,([A-Za-z0-9+/]+=*)$/.exec(o.uri);
+   if(!p)E('发现外部图像链接；只支持内嵌 PNG/JPEG。');
+   if(p[2].length>20*1024*1024)E('内嵌图像过大。');
+   mime=p[1];let raw;try{raw=atob(p[2]);}catch{E('图片 Base64 无效。');}bytes=Uint8Array.from(raw,c=>c.charCodeAt(0));
+  }else{bytes=getView(o.bufferView).bytes;}
+  const [width,height]=imageDimensions(bytes,mime);totalPixels+=width*height;
+  if(!width||!height||width>8192||height>8192||totalPixels>80_000_000)E('内嵌纹理尺寸或总像素超过本工作台限制。');
+  return {mime,bytes,width,height};
+ });
+ const samplers=list(j.samplers,128),textures=list(j.textures,128);
+ const materials=list(j.materials,4096).map(o=>{
+  let p=o.pbrMetallicRoughness??{},image=-1,sampler={},alpha=o.alphaMode??'OPAQUE';
+  if(p.baseColorTexture){
+   if((p.baseColorTexture.texCoord??0)!==0)warnings.add('仅 TEXCOORD_0 用于底色纹理。');
+   const t=slot(textures,p.baseColorTexture.index,'纹理');slot(images,t.source,'纹理图像');image=t.source;
+   if(t.sampler!==undefined)sampler=slot(samplers,t.sampler,'采样器');
+  }
+  if(p.metallicRoughnessTexture||o.normalTexture||o.occlusionTexture||o.emissiveTexture)warnings.add('此预览重点是底色与毛发；法线、金属粗糙、AO、发光纹理不渲染。');
+  if(alpha==='BLEND')warnings.add('BLEND 材质在此版本近似按 0.5 阈值显示。');
+  return {factor:vec(p.baseColorFactor,4,[1,1,1,1]).map(clamp01),image,sampler,unlit:!!o.extensions?.KHR_materials_unlit,rough:matscale(p.roughnessFactor,1),metal:matscale(p.metallicFactor,1),alpha,cut:matscale(o.alphaCutoff,.5)};
+ });
+ const defaultMat=materials.length;
+ materials.push({factor:[.68,.71,.77,1],image:-1,sampler:{},rough:.6,metal:0,alpha:'OPAQUE',unlit:false,cut:.5});
+ const nodes=list(j.nodes,3500).map(o=>({children:list(o.children,3500),mesh:o.mesh,skin:o.skin,
+  t:vec(o.translation,3,[0,0,0]),r:vec(o.rotation,4,[0,0,0,1]),s:vec(o.scale,3,[1,1,1]),matrix:o.matrix===undefined?null:vec(o.matrix,16,[])}));
+ const parents=new Int32Array(nodes.length).fill(-1);
+ nodes.forEach((n,p)=>n.children.forEach(i=>{slot(nodes,i,'节点');if(parents[i]>=0)E('节点多父级或循环引用。');parents[i]=p;}));
+ const rootsSeen=new Uint8Array(nodes.length),order=[];
+ const enter=[];
+ parents.forEach((p,i)=>{if(p<0)enter.push(i);});
+ for(let at=0;at<enter.length;at++){const x=enter[at];if(rootsSeen[x])E('节点重复。');rootsSeen[x]=1;order.push(x);for(const i of nodes[x].children)enter.push(i);}
+ if(order.length!==nodes.length)E('节点存在循环引用。');
+ const scenes=list(j.scenes,256),scene=scenes.length?slot(scenes,j.scene??0,'场景'):null,active=new Set(scene?list(scene.nodes,3500):order.filter(i=>parents[i]<0));
+ for(const n of active){for(const c of slot(nodes,n,'场景节点').children)active.add(c);}
+ const skins=list(j.skins,256).map(s=>{
+  const joints=list(s.joints,1024);if(!joints.length)E('蒙皮缺少骨骼。');
+  for(const i of joints)slot(nodes,i,'蒙皮关节');
+  let a=s.inverseBindMatrices===undefined?null:acc(s.inverseBindMatrices,'MAT4');
+  if(a&&a.length!==joints.length*16)E('逆绑定矩阵与关节数量不一致。');
+  return {joints,ib:joints.map((_,i)=>a?a.subarray(i*16,i*16+16):I())};
+ });
+ const meshes=list(j.meshes,4096),primitives=[];let numPos=0,numIndex=0;
+ const parsePrimitive=(o,ni,si)=>{
+  let a=o.attributes??{},tag=o.mode??4;
+  if(!int(tag,6))E('未知绘制拓扑。');
+  if(tag===0){warnings.add('POINTS 目前不显示。');return;}
+  if(o.targets?.length)warnings.add('变形键仍为初始形态；动画仅支持节点和蒙皮。');
+  if(a.POSITION===undefined)E('网格没有标准 POSITION；压缩属性或私有数据不会被猜测解析。');
+  const pos=acc(a.POSITION,'VEC3'),n=pos.length/3,mode=tag>=4?'triangles':'lines';
+  numPos+=n;if(numPos>2_000_000)E('用于预览的顶点总数超出 200 万上限。');
+  const indices=makeIndices(o.indices===undefined?null:acc(o.indices,'SCALAR','uint'),tag,n);
+  numIndex+=indices.length;if(numIndex>6_000_000)E('绘制索引过多。');
+  if(!indices.length)return;
+  const normal=a.NORMAL!==undefined?acc(a.NORMAL,'VEC3'):mode==='triangles'?derivedNormals(pos,indices):null;
+  const uv=a.TEXCOORD_0!==undefined?acc(a.TEXCOORD_0,'VEC2'):null;
+  let color=null,cn=0;if(a.COLOR_0!==undefined){const g=slot(accDefs,a.COLOR_0,'顶点颜色');if(g.type!=='VEC3'&&g.type!=='VEC4')E('顶点颜色维度无效。');cn=TYPES[g.type];color=acc(a.COLOR_0,g.type);}
+  for(const [v,c] of [[normal,3],[uv,2],[color,cn]])if(v&&v.length!==n*c)E('网格属性长度不一致。');
+  let joints=null,weights=null;
+  if(si!==undefined){
+   const s=slot(skins,si,'蒙皮');if(a.JOINTS_0===undefined||a.WEIGHTS_0===undefined)E('蒙皮网格缺少 JOINTS_0/WEIGHTS_0。');
+   joints=acc(a.JOINTS_0,'VEC4','uint');weights=acc(a.WEIGHTS_0,'VEC4');
+   if(joints.length!==n*4||weights.length!==n*4||joints.some(x=>x>=s.joints.length)||weights.some(x=>x<0))E('蒙皮关节索引或权重无效。');
+   if(a.JOINTS_1!==undefined||a.WEIGHTS_1!==undefined)warnings.add('每顶点只应用首组 4 个蒙皮权重。');
+  }
+  const material=o.material??defaultMat;slot(materials,material,'材质');
+  primitives.push({topology:mode,node:ni,skin:si,pos,normal,uv,color,colorComponents:cn,indices,material,joints,weights});
+ };
+ for(const ni of active){const v=nodes[ni];if(v.mesh!==undefined)for(const o of list(slot(meshes,v.mesh,'网格').primitives,1024))parsePrimitive(o,ni,v.skin);}
+ const meta=j.extras?.fiberbenchHair;
+ if(meta){
+  const k=meta.adapter;
+  if(typeof k==='string'&&Object.hasOwn(hairAdapters,k)&&typeof hairAdapters[k]==='function'){
+   // Only an explicitly supplied local module callback can translate well-documented extras.
+   // The GLB never supplies executable code. The callback returns validated glTF primitive descriptors.
+   const jobs=hairAdapters[k]({meta,document:j});
+   for(const v of list(jobs,256)){slot(nodes,v.node,'适配节点');parsePrimitive({...v.primitive,mode:v.primitive.mode??1},v.node,nodes[v.node].skin);}
+  }else warnings.add('发现自定义毛发数据；没有注册支持该格式的适配器，仅显示标准网格/线段。');
+ }
+ const clips=list(j.animations,128).map((a,i)=>{
+  const sam=list(a.samplers,4096),tracks=[];let duration=0;
+  for(const c of list(a.channels,4096)){
+   const path=c.target?.path;
+   if(!['translation','rotation','scale'].includes(path)){warnings.add('变形权重动画尚不播放。');continue;}
+   const nid=c.target.node;const n=slot(nodes,nid,'动画目标');
+   if(n.matrix)E('动画目标必须用 TRS，而不是静态矩阵。');
+   const sp=slot(sam,c.sampler,'动画采样器'),inter=sp.interpolation??'LINEAR',dims=path==='rotation'?4:3;
+   if(!['LINEAR','STEP','CUBICSPLINE'].includes(inter))E('动画插值类型未知。');
+   const time=acc(sp.input,'SCALAR'),value=acc(sp.output,dims===4?'VEC4':'VEC3');
+   if(value.length!==time.length*dims*(inter==='CUBICSPLINE'?3:1))E('动画采样长度不一致。');
+   for(let k=0;k<time.length;k++)if(time[k]<0||(k&&time[k]<=time[k-1]))E('动画时间戳不是严格递增。');
+   duration=Math.max(duration,time.at(-1));tracks.push({nid,path,inter,dims,time,value});
+  }
+  return {name:typeof a.name==='string'?a.name.slice(0,100):'动画 '+(i+1),duration,tracks};
+ }).filter(x=>x.tracks.length);
+ if(!primitives.length)E('找不到可显示的标准三角网格或线段。');
+ if(!primitives.some(x=>x.topology==='lines'))warnings.add('没有标准线原语；将只预览网格。');
+ return {nodes,parents,order,primitives,materials,images,skins,clips,warnings:[...warnings]};
+}
+function sample(r,t){
+ const {time,value,dims,inter,path}=r;let left=0,right=time.length-1;
+ if(t<=time[0])right=0;else if(t>=time.at(-1))left=right;
+ else{let low=0,high=time.length-1;while(high-low>1){const mid=(low+high)>>1;if(time[mid]<=t)low=mid;else high=mid;}left=low;right=high;}
+ const cubic=inter==='CUBICSPLINE',i=left*dims*(cubic?3:1)+(cubic?dims:0),j=right*dims*(cubic?3:1)+(cubic?dims:0),a=Array.from(value.subarray(i,i+dims)),b=Array.from(value.subarray(j,j+dims));
+ if(left===right||inter==='STEP')return a;
+ const dt=time[right]-time[left],u=(t-time[left])/dt;
+ if(cubic){
+  const q=u*u,p=q*u;
+  const v=a.map((x,k)=>(2*p-3*q+1)*x+(p-2*q+u)*dt*value[i+dims+k]+(-2*p+3*q)*b[k]+(p-q)*dt*value[j-dims+k]);
+  return path==='rotation'?unit(v,[0,0,0,1]):v;
+ }
+ return path==='rotation'?slerp(a,b,u):a.map((x,i)=>x+(b[i]-x)*u);
+}
+export function poseScene(model,clip=-1,t=0){
+ const alt=new Map(),c=model.clips[clip];
+ if(c)for(const r of c.tracks){if(!alt.has(r.nid))alt.set(r.nid,{});alt.get(r.nid)[r.path]=sample(r,Math.min(Math.max(0,t),c.duration));}
+ const worlds=[];
+ for(const i of model.order){
+  const z=model.nodes[i],a=alt.get(i)??{},local=z.matrix??trs(a.translation??z.t,a.rotation??z.r,a.scale??z.s);
+  worlds[i]=model.parents[i]>=0?mul(worlds[model.parents[i]],local):local;
+ }
+ const jMat=model.skins.map(s=>s.joints.map((i,j)=>mul(worlds[i],s.ib[j])));
+ const jNormal=jMat.map(a=>a.map(normalMatrix));
+ return model.primitives.map(o=>{
+  const meshWorld=worlds[o.node],normalWorld=normalMatrix(meshWorld),p=new Float32Array(o.pos.length),nv=o.normal?new Float32Array(o.normal.length):null;
+  const single=o.skin===undefined;
+  for(let k=0;k<p.length;k+=3){
+   const x=o.pos[k],y=o.pos[k+1],z=o.pos[k+2],nx=o.normal?.[k]??0,ny=o.normal?.[k+1]??0,nz=o.normal?.[k+2]??0,j0=k/3*4;
+   let X=0,Y=0,Z=0,V=0,W=0,U=0,sum=0;
+   for(let j=0;j<(single?1:4);j++){
+    const w=single?1:o.weights[j0+j];if(w<=0)continue;
+    const m=single?meshWorld:jMat[o.skin][o.joints[j0+j]],n=single?normalWorld:jNormal[o.skin][o.joints[j0+j]];
+    X+=(m[0]*x+m[4]*y+m[8]*z+m[12])*w;Y+=(m[1]*x+m[5]*y+m[9]*z+m[13])*w;Z+=(m[2]*x+m[6]*y+m[10]*z+m[14])*w;sum+=w;
+    if(nv){V+=(n[0]*nx+n[3]*ny+n[6]*nz)*w;W+=(n[1]*nx+n[4]*ny+n[7]*nz)*w;U+=(n[2]*nx+n[5]*ny+n[8]*nz)*w;}
+   }
+   if(sum<1e-9){p.set([x,y,z],k);if(nv)nv.set([nx,ny,nz],k);continue;}
+   p[k]=X/sum;p[k+1]=Y/sum;p[k+2]=Z/sum;
+   if(nv){const f=Math.hypot(V,W,U)||1;nv[k]=V/f;nv[k+1]=W/f;nv[k+2]=U/f;}
+  }
+  return {...o,pos:p,normal:nv};
+ });
+}
+

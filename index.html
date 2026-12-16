@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' blob:; connect-src 'none'; worker-src 'none'; font-src 'none'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'; manifest-src 'none'">
+<title>Fiberbench · 本地毛发预览</title>
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+<header class="mast">
+  <a href="/" class="mark" aria-label="Fiberbench 首页"><span class="brand-glyph" aria-hidden="true">╱╱╱</span><strong>FIBER<span>BENCH</span></strong></a>
+  <div class="mast-right"><span class="tag safe"><i></i>LOCAL ONLY</span><span id="gpu" class="tag" role="status">正在检查显卡</span></div>
+</header>
+<main class="shell">
+  <section class="intro"><div><div class="eyebrow">ASSET INSPECTION / 01</div><h1>本地毛发预览<span>.</span></h1><p>在浏览器里检查 GLB 的模型、毛线与动作。文件留在这台电脑。</p></div><span class="release">WORKBENCH<br>0.1 / WEBGPU</span></section>
+  <div class="work">
+    <aside class="panel rack" aria-label="资产与渲染设置">
+      <section class="section"><div class="caption"><span>01</span> 资产</div>
+        <button type="button" id="drop" class="drop"><span class="drop-icon" aria-hidden="true">↥</span><strong>打开本地 GLB</strong><small>拖入文件或点击选择</small></button>
+        <input id="file" class="visually-hidden" type="file" accept=".glb,model/gltf-binary">
+        <div class="section-row"><button id="demo" class="quiet">合成示例</button><button id="clear" class="quiet">关闭资产</button></div>
+        <div class="file-label" id="source-name" aria-live="polite">尚未加载</div>
+        <dl class="counts"><div><dt>三角面</dt><dd id="tri-count">—</dd></div><div><dt>线段</dt><dd id="line-count">—</dd></div><div><dt>内嵌贴图</dt><dd id="tex-count">—</dd></div><div><dt>蒙皮</dt><dd id="skin-count">—</dd></div></dl>
+        <div id="notices" class="notices" hidden></div><div id="error" class="error" role="alert" hidden></div>
+      </section>
+      <section class="section"><div class="caption"><span>02</span> 毛发显示</div>
+        <label class="slider-label" for="width">毛丝宽度<output id="width-value">0.78 px</output></label>
+        <input id="width" type="range" min=".08" max="2.0" value=".78" step=".01"><div class="presets" aria-label="毛丝宽度预设"><button type="button" data-width=".28">极细</button><button type="button" data-width=".50">细</button><button type="button" data-width=".78" aria-pressed="true">标准</button><button type="button" data-width="1.10">粗</button><button type="button" data-width="1.55">加粗</button></div>
+        <label class="slider-label" for="light">柔光强度<output id="light-value">100%</output></label>
+        <input id="light" type="range" min=".30" max="1.70" value="1" step=".05">
+        <label class="checked"><input id="hair-toggle" type="checkbox" checked> 显示标准 GLB 线段</label>
+        <p class="hint">线宽用于当前视图，不写回 GLB。</p>
+      </section>
+      <section id="timeline" class="section" hidden><div class="caption"><span>03</span> 动画</div>
+        <label for="clip">动作片段</label><select id="clip"></select>
+        <label for="time" class="slider-label">时间<output id="time-value">0.00 s</output></label>
+        <input id="time" type="range" value="0" min="0" max="1" step=".001">
+        <button id="play" class="quiet">播放</button>
+      </section>
+    </aside>
+    <section class="panel stage" aria-label="3D 预览">
+      <div class="stage-head"><div><span class="st-dot"></span><strong>VIEWPORT</strong><span id="view-state">初始视角</span></div><button id="shot" class="quiet" disabled>保存预览图</button></div>
+      <div class="canvas-wrap"><canvas id="view" tabindex="0" aria-label="三维模型画布，拖动旋转，滚轮缩放"></canvas>
+        <div class="overlay top-note"><i></i> ORTHOGRAPHIC</div>
+        <div class="overlay lower-note">鼠标拖动旋转 <b>·</b> 滚轮缩放</div>
+        <div id="empty" class="empty" hidden><strong>视口待命</strong><span>打开本地 GLB 或加载合成示例。</span></div>
+      </div>
+      <div class="stage-foot" aria-label="镜头视角"><div class="view-switch"><button id="front" aria-pressed="false">正面</button><button id="left" aria-pressed="false">左 45°</button><button id="right" aria-pressed="false">右 45°</button><button id="spin" aria-pressed="false">自动旋转</button></div><span id="fps">本机实时绘制</span></div>
+    </section>
+  </div>
+  <footer><div><strong>隐私边界</strong>　不上传 · 不联网读取 GLB 资源 · 不保存历史</div><span>演示素材为程序生成，非生产资产。</span></footer>
+</main>
+<script type="module" src="/src/app.mjs"></script>
+</body>
+</html>
+
+

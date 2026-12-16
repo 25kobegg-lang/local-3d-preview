@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import { spawn } from 'node:child_process';
+import fs from 'node:fs/promises';
+import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { makeFixture } from '../tests/fixture.mjs';
+
+const root=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
+const artifacts=path.resolve(process.env.FIBERBENCH_QA_OUT??path.join(root,'artifacts'));
+const wait=(ms)=>new Promise(r=>setTimeout(r,ms));
+const temp=await fs.mkdtemp(path.join(os.tmpdir(),'fiberbench-qacase-'));
+const pickPort=()=>new Promise((resolve,reject)=>{const s=net.createServer();s.on('error',reject);s.listen(0,'127.0.0.1',()=>{const p=s.address().port;s.close(()=>resolve(p));});});
+async function chooseBrowser(){
+ const dirs=[process.env.ProgramFiles,process.env['ProgramFiles(x86)']].filter(Boolean);
+ const candidates=[process.env.BROWSER_BIN,...dirs.flatMap(d=>[['Google','Chrome','Application','chrome.exe'],['Microsoft','Edge','Application','msedge.exe']].map(q=>path.join(d,...q))),'/usr/bin/chromium','/usr/bin/google-chrome','/Applications/Google Chrome.app/Contents/MacOS/Google Chrome'].filter(Boolean);
+ for(const f of candidates){try{await fs.access(f);return f;}catch{}}
+ throw Error('Set BROWSER_BIN to a Chromium-family browser executable.');
+}
+const profile=path.join(temp,'profile');
+const chrome=await chooseBrowser(),port=await pickPort(),origin='http://127.0.0.1:'+port;
+const server=spawn(process.execPath,['server.mjs',String(port)],{cwd:root,windowsHide:true,stdio:'ignore'});
+const browser=spawn(chrome,['--headless=new','--no-first-run','--disable-extensions','--disable-background-networking','--disable-sync','--disable-component-update','--disable-default-apps','--hide-scrollbars','--remote-debugging-port=0','--window-size=1480,955','--force-device-scale-factor=1','--user-data-dir='+profile,'about:blank'],{windowsHide:true,stdio:'ignore'});
+let ws;
+try {
+ await fs.mkdir(artifacts,{recursive:true});
+ const imported=path.join(temp,'fresh-synthetic-weights.glb'),invalid=path.join(temp,'external-link-rejection.glb');
+ await fs.writeFile(imported,makeFixture());await fs.writeFile(invalid,makeFixture({imageUri:'https://example.invalid/not-fetched.png'}));
+ let devPort,page;
+ for(let k=0;k<125;k++){try{devPort=(await fs.readFile(path.join(profile,'DevToolsActivePort'),'utf8')).split('\n')[0];if(devPort)break;}catch{}await wait(80);}
+ assert.ok(devPort,'Chrome debugging port');
+ const t=(await (await fetch('http://127.0.0.1:'+devPort+'/json/list')).json()).find(v=>v.type==='page');
+ assert.ok(t);
+ ws=new WebSocket(t.webSocketDebuggerUrl);
+ await new Promise((yes,no)=>{ws.addEventListener('open',yes,{once:true});ws.addEventListener('error',no,{once:true});});
+ let num=0;const promises=new Map(),requests=[],blocked=[],exceptions=[];
+ ws.addEventListener('message',e=>{
+  const r=JSON.parse(e.data);
+  if(r.id){const p=promises.get(r.id);promises.delete(r.id);if(p)r.error?p.reject(Error(r.error.message)):p.resolve(r.result);}
+  if(r.method==='Network.requestWillBeSent')requests.push({id:r.params.requestId,url:r.params.request.url});
+  if(r.method==='Network.loadingFailed')blocked.push({id:r.params.requestId,why:r.params.blockedReason,err:r.params.errorText});
+  if(r.method==='Runtime.exceptionThrown')exceptions.push(r.params.exceptionDetails.text);
+ });
+ const ask=(method,params={})=>new Promise((resolve,reject)=>{const id=++num;promises.set(id,{resolve,reject});ws.send(JSON.stringify({id,method,params}));});
+ const js=async expression=>{const x=await ask('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(x.exceptionDetails)throw Error(x.exceptionDetails.text);return x.result.value;};
+ await ask('Runtime.enable');await ask('Network.enable');await ask('Page.enable');await ask('DOM.enable');
+ for(let i=0;i<60;i++){try{page=await fetch(origin+'/');if(page.ok)break;}catch{}await wait(50);}
+ assert.ok(page?.ok);
+ assert.match(page.headers.get('content-security-policy'),/connect-src 'none'/);
+ assert.match(page.headers.get('cache-control'),/no-store/);
+ assert.equal((await fetch(origin+'/',{method:'POST',body:'non-sensitive QA data'})).status,405);
+ assert.equal((await fetch(origin+'/tests/fixture.mjs')).status,404);
+ assert.equal((await fetch(origin+'/src/%2e%2e/tests/fixture.mjs')).status,404);
+ await ask('Page.navigate',{url:origin+'/'});
+ let ready;
+ for(let k=0;k<150;k++){ready=await js("({gpu:document.querySelector('#gpu')?.textContent,error:document.querySelector('#error')?.textContent,source:document.querySelector('#source-name')?.textContent})");if(ready?.error||ready?.source?.includes('SABLE'))break;await wait(80);}
+ if(ready?.error)throw Error('Browser preview: '+ready.error);
+ assert.match(ready.source,/SABLE/);
+ const adapter=await js("(()=>{const el=document.querySelector('#gpu');return {...el.dataset}})()");
+ assert.equal(adapter.fallback,'false','requires actual GPU for this QA run');
+ const shot=async(name,onlyCanvas=false)=>{
+  let clip;
+  if(onlyCanvas)clip=await js("(()=>{const b=document.querySelector('canvas').getBoundingClientRect();return{x:b.x,y:b.y,width:b.width,height:b.height,scale:1}})()");
+  const {data}=await ask('Page.captureScreenshot',{format:'png',fromSurface:true,...(clip?{clip}:{})});
+  if(name)await fs.writeFile(path.join(artifacts,name),Buffer.from(data,'base64'));
+  return data;
+ };
+ await shot('Fiberbench_Synthetic_Workbench.png');
+ let base=await shot(null,true);
+ await js("(()=>{const el=document.querySelector('#width');el.value='1.63';el.dispatchEvent(new Event('input'));})()");await wait(150);
+ const widthChanged=base!==(await shot(null,true));assert.ok(widthChanged);
+ await js("document.querySelector('#left').click()");
+ await wait(160);const left=await shot(null,true);const leftChanged=left!==base;assert.ok(leftChanged);
+ await js("document.querySelector('#right').click()");
+ await wait(160);const right=await shot(null,true);assert.notEqual(left,right);
+ await js("document.querySelector('#spin').click()");
+ await wait(300);const orbitChanged=right!==(await shot(null,true));assert.ok(orbitChanged);
+ const rootNode=(await ask('DOM.getDocument')).root.nodeId;
+ const file=(await ask('DOM.querySelector',{nodeId:rootNode,selector:'#file'})).nodeId;
+ await ask('DOM.setFileInputFiles',{nodeId:file,files:[imported]});
+ let stats;
+ for(let k=0;k<100;k++){
+  stats=await js("(()=>{const q=id=>document.querySelector(id).textContent;return{n:q('#source-name'),t:q('#tri-count'),l:q('#line-count'),i:q('#tex-count'),s:q('#skin-count'),e:q('#error'),visible:!document.querySelector('#timeline').hidden}})()");
+  if(stats.e||stats.n==='fresh-synthetic-weights.glb')break;await wait(60);
+ }
+ assert.deepEqual(stats,{n:'fresh-synthetic-weights.glb',t:'2',l:'2',i:'1',s:'1',e:'',visible:true});
+ await js("document.querySelector('#front').click()");await wait(120);const rest=await shot(null,true);
+ await js("(()=>{const e=document.querySelector('#time');e.value='1';e.dispatchEvent(new Event('input'));})()");
+ await wait(130);const posed=await shot(null,true),skinChanged=rest!==posed;assert.ok(skinChanged);
+ const beforePlay=await shot(null,true);await js("document.querySelector('#play').click()");await wait(420);const active=await shot(null,true);
+ const playChanged=beforePlay!==active;assert.ok(playChanged);await js("document.querySelector('#play').click()");
+ await shot('Fiberbench_Imported_GLB_Animation.png');
+ const appRequests=requests.map(a=>a.url);
+ assert.ok(appRequests.filter(u=>/^https?:/.test(u)).every(u=>u.startsWith(origin+'/')),appRequests.join('\n'));
+ await ask('DOM.setFileInputFiles',{nodeId:file,files:[invalid]});
+ let failure;for(let k=0;k<55;k++){failure=await js("document.querySelector('#error').textContent");if(failure)break;await wait(60);}
+ assert.match(failure,/外部图像链接/);
+ assert.ok(!requests.some(x=>x.url.includes('not-fetched.png')));
+ const persistence=await js("(async()=>({local:localStorage.length,session:sessionStorage.length,cookie:document.cookie,indexed:(await indexedDB.databases()).length,serviceWorkers:(await navigator.serviceWorker.getRegistrations()).length}))()");
+ assert.deepEqual(persistence,{local:0,session:0,cookie:'',indexed:0,serviceWorkers:0});
+ const cspBlocked=await js("fetch('https://example.invalid/fiberbench-csp-test').then(()=>false,()=>true)");
+ assert.equal(cspBlocked,true);
+ await wait(50);const probe=requests.find(x=>x.url.endsWith('fiberbench-csp-test'));
+ // CDP may or may not surface a deliberately CSP-blocked request, depending on browser.
+ if(probe)assert.ok(blocked.some(x=>x.id===probe.id&&(x.why==='csp'||x.err==='net::ERR_BLOCKED_BY_CSP')));
+ await js("document.querySelector('#demo').click()");
+ await wait(250);await ask('Emulation.setDeviceMetricsOverride',{width:390,height:850,deviceScaleFactor:1,mobile:true});await wait(170);
+ const narrow=await js("({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth})");assert.equal(narrow.width,narrow.scroll);
+ await shot('Fiberbench_Responsive_390.png');
+ const report={adapter,widthChanged,leftChanged,orbitChanged,skinChanged,playChanged,stats,localRequests:appRequests.filter(u=>u.startsWith(origin+'/')).map(u=>u.slice(origin.length)),externalAppRequestCount:0,externalImageBlocked:true,cspBlocked,persistence,narrow,exceptions};
+ assert.deepEqual(exceptions,[]);
+ await fs.writeFile(path.join(artifacts,'Fiberbench_Browser_QA.json'),JSON.stringify(report,null,2)+'\n');
+ console.log(JSON.stringify(report,null,2));await ask('Browser.close').catch(()=>{});
+}finally{ws?.close();browser.kill();server.kill();}
+
