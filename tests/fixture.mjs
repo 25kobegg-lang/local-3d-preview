@@ -38,7 +38,7 @@ export function makeFixture(opt={}){
   const hair=doc.meshes[0].primitives[1];
   hair.indices=get(new Uint8Array([0,1,1,2,2,3]),'SCALAR',6,5121);
   hair.attributes={
-   POSITION:f([-.64,.075,.16,-.42,.075,.16,-.2,.075,.16,0,.075,.16],'VEC3',4),
+   POSITION:f([-.64,.075,.16,-.42,.075,.16,-.2,.075,.16,0,.075,.16].map((v,i)=>opt.motion&&i%3===0?v+.27:v),'VEC3',4),
    TEXCOORD_0:f([.125,.125,.125,.125,.375,.125,.375,.125],'VEC2',4),
    JOINTS_0:get(new Uint8Array(Array.from({length:4},()=>[1,0,0,0]).flat()),'VEC4',4,5121),
    WEIGHTS_0:w
@@ -49,6 +49,24 @@ export function makeFixture(opt={}){
   doc.animations.push({name:'Synthetic glide',
    samplers:[{input:f([0,.5,1],'SCALAR',3,5126,{min:[0],max:[1]}),output:f([0,0,0,.32,0,0,0,0,0],'VEC3',3)}],
    channels:[{sampler:0,target:{node:1,path:'translation'}}]
+  });
+  doc.buffers[0].byteLength=end;
+ }
+ if(opt.motion){
+  const names=['Translate strand','Rotate strand','Discrete strand','Open seam','Stationary strand'];
+  const ts=[0,.5,1,1.5,2],q=a=>[0,0,Math.sin(a*.5),Math.cos(a*.5)];
+  const offset=y=>[0,y,0];
+  const paths=['translation','rotation','translation','translation','rotation'];
+  const values=[
+   [0,.34,.34,-.21,0].flatMap(offset),[0,.7,0,-.7,0].flatMap(q),
+   [0,.55,.55,-.55,0].flatMap(offset),[0,.15,.30,.45,.55].flatMap(offset),
+   [...q(0),...q(0),...q(0),...q(0),0,0,0,-1]
+  ];
+  names.forEach((name,index)=>{
+   const path=paths[index],interpolation=index===2?'STEP':'LINEAR';
+   doc.animations.push({name,samplers:[{input:f(ts,'SCALAR',5,5126,{min:[0],max:[2]}),
+    output:f(values[index],path==='rotation'?'VEC4':'VEC3',5),interpolation}],
+    channels:[{sampler:0,target:{node:1,path}}]});
   });
   doc.buffers[0].byteLength=end;
  }

@@ -1,18 +1,37 @@
 <!doctype html>
 <html lang="zh-CN"><meta charset=utf-8>
 <meta name=viewport content="width=device-width,initial-scale=1">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-Y+HfkHwa/lFPPgTMjaQ0sE3VxqnneEby103lUtfaDHQ='; style-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'sha256-1ey6fr2FmY/ArII53hIgnMvy6+XxVwWAJSZlR6oLLEg='; style-src 'unsafe-inline'; connect-src 'none'; img-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'">
 <title>GLB 本机结构检查</title>
 <style>
-:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#141320;color:#eeedff}main{max-width:44rem;margin:5vh auto;padding:1.2rem}
-h1{margin:0 0 12px}p{line-height:1.5;color:#beb9ce}button{background:#7544e9;color:white;border:0;border-radius:9px;padding:12px 16px;font:inherit;cursor:pointer}button:disabled{opacity:.35}
-#copy{margin-left:8px;background:#3a3453}textarea{box-sizing:border-box;width:100%;min-height:50vh;margin-top:14px;padding:12px;border:1px solid #524c66;border-radius:10px;background:#100f19;color:#e8e2f8}code{color:#b596ff}
+:root{color-scheme:dark;font-family:system-ui,sans-serif;background:#141320;color:#eeedff}
+body{margin:0}main{max-width:50rem;margin:4vh auto;padding:1.2rem}
+h1{margin:6px 0 12px;font-size:clamp(1.65rem,4vw,2.2rem);letter-spacing:.02em}
+p,li{line-height:1.65;color:#c3bfd3}small{color:#c7b6ff;font-weight:650;letter-spacing:.12em}
+button{background:#7649ed;color:white;border:0;border-radius:9px;padding:12px 16px;font:inherit;cursor:pointer}
+button:disabled{opacity:.45;cursor:default}#copy{background:#3a3453}.actions{display:flex;gap:10px;flex-wrap:wrap}
+#result{border:1px solid #524c66;background:#1c1a2c;border-radius:14px;padding:18px;margin:18px 0}
+#result[data-tone=error]{border-color:#8e515c}#result[data-tone=error] strong{color:#ffb6bb}
+#result[data-tone=pass] strong{color:#8ae2c5}#result[data-tone=warn] strong{color:#fbd28e}
+#status{display:block;font-size:1.2rem}#key{margin:6px 0 0;color:#eeedff}#tips{margin:10px 0 0;padding-left:1.2rem}
+#metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(8rem,1fr));gap:8px;margin-top:14px}
+#metrics span{background:#29243d;border-radius:8px;padding:10px;color:#cbc5e1;font-size:.9rem}
+#metrics b{display:block;font-variant-numeric:tabular-nums;font-size:1.35rem;color:#f5f2ff}
+:empty:is(#key,#tips,#metrics,#notice){display:none}
+details{margin-top:12px}summary{cursor:pointer;color:#c8b5ff}
+textarea{box-sizing:border-box;width:100%;min-height:46vh;margin-top:12px;padding:12px;border:1px solid #524c66;border-radius:10px;background:#100f19;color:#e8e2f8;font-size:.9rem;line-height:1.5}
 </style><main>
-<h1>GLB 本机结构检查</h1><p>选择或拖入一个 .glb。只读文件结构和贴图文件头，不解析网格或贴图内容，不联网、不上传、不留历史记录。不输出文件名、路径、模型名、坐标、尺寸、扩展内部字段或文件内容。</p>
-<input type=file id=source hidden><button type=button id=open>选择本机 GLB</button><button type=button id=copy disabled>复制纯计数报告</button><p id=status role=status>尚未选择文件。单文件上限 120 MiB。</p><textarea id=out aria-label="无名称的结构统计" readonly placeholder="只在此处显示汇总统计"></textarea></main>
+<small>FIBERBENCH / 离线诊断</small>
+<h1>GLB 本机结构检查</h1>
+<p>选择或拖入一个 GLB，即可定位网格索引错误。只在本机读取结构、索引和图像文件头，不联网、不上传、不写入历史。单文件上限 120 MiB。</p>
+<div class=actions><input type=file id=source hidden><button type=button id=open>选择本机 GLB</button><button type=button id=copy disabled>复制匿名报告</button></div>
+<section id=result aria-live=polite><strong id=status role=status>等待选择文件</strong><p id=key>自动核对默认场景、顶点与索引、线段、蒙皮、动画和纹理。</p><div id=metrics></div><ul id=tips></ul></section>
+<p id=notice role=status></p>
+<details><summary>查看匿名结构明细</summary><p>网格、图元和索引位置从 0 编号。范围按图元核验，不重复计算实例；连通性只反映线的连接关系，不识别角色或材质。报告不含文件名、路径、坐标、贴图内容或自定义扩展名。</p><textarea id=out aria-label="匿名结构报告" readonly spellcheck=false autocomplete=off placeholder="仅在本机显示"></textarea></details></main>
 <script>
 const LIMIT=120*1024*1024, META=48*1024*1024, arr=x=>Array.isArray(x)?x:[], obj=x=>x&&typeof x==='object';
-const err=s=>{throw Error(s);};
+class FileIssue extends Error{}
+const err=s=>{throw new FileIssue(s);};
 const valid=(i,n)=>Number.isSafeInteger(i)&&i>=0&&i<n;
 const is=(bytes,signature)=>signature.every((v,i)=>bytes[i]===v);
 function imageFamily(b){
@@ -67,34 +86,445 @@ const advertisedKnown = [
  'EXT_texture_avif','EXT_mesh_manifold','EXT_lights_ies',
 ];
 const foreground= new Set(advertisedKnown.slice(0,8).concat('EXT_texture_avif'));
+// Report only known labels, anonymous counters and checked integer identifiers.
+// A compressed or incomplete stream must never be read as a list of raw indices.
+const ordinal=n=>valid(n,0x100000000)?n:null;
+const count=n=>Number.isSafeInteger(n)&&n>0;
+const width=t=>t===5121||t===5120?1:t===5123||t===5122?2:t===5125||t===5126?4:0;
+const unsigned=t=>t===5121||t===5123||t===5125;
+const compressed=v=>v?.extensions?.EXT_meshopt_compression!==undefined||v?.extensions?.KHR_meshopt_compression!==undefined;
+class Finding extends Error{
+ constructor(reason,incomplete=false){super(reason);this.incomplete=incomplete;}
+}
+const fail=reason=>{throw new Finding(reason);};
+const skip=reason=>{throw new Finding(reason,true);};
+
+function readers(j,b){
+ const buffers=arr(j.buffers),views=arr(j.bufferViews);
+ let remaining=24_000_000;
+ function reserve(n){
+  if(n>remaining)skip('索引或稀疏检查超过总预算，后续数据未全部核验');
+  remaining-=n;
+ }
+ // Return a forward-only scalar reader, or just validate a POSITION layout.
+ function column(ref,offset,t,arity,n,label,sparse=false){
+  if(!valid(ref,views.length)||!obj(views[ref]))fail(label+'的缓冲视图引用无效');
+  const v=views[ref],start=v.byteOffset??0,len=v.byteLength,unit=width(t),size=unit*arity;
+  if(compressed(v))skip(label+'使用 Meshopt 压缩，未解码');
+  if(!valid(v.buffer,buffers.length))fail(label+'引用的缓冲区不存在');
+  if(v.buffer!==0||buffers[0]?.uri!==undefined)skip(label+'不是 GLB 内置 BIN，未访问外部数据');
+  const declared=buffers[0]?.byteLength;
+  if(!count(declared)||declared>b.length||!valid(start,declared)||!count(len)||len>declared-start)
+   fail(label+'的缓冲视图超出 BIN 或声明长度');
+  const stride=sparse?size:v.byteStride??size;
+  if(sparse&&v.byteStride!==undefined)fail('稀疏数据不能设置步长');
+  if(!valid(offset,len)||offset%unit||(start+offset)%unit||!valid(stride,253)||stride<size||stride%unit||
+     (n-1)*stride+size>len-offset)fail(label+'的偏移、对齐、步长或长度无效');
+  if(arity!==1)return;
+  const data=new DataView(b.buffer,b.byteOffset+start,len);
+  if(unit===1)return k=>data.getUint8(offset+k*stride);
+  if(unit===2)return k=>data.getUint16(offset+k*stride,true);
+  return k=>data.getUint32(offset+k*stride,true);
+ }
+ return (a,indices,uv=false)=>{
+  const t=a?.componentType,n=a?.count,arity=indices?1:uv?2:3,label=indices?'索引':uv?'TEXCOORD_0':'POSITION';
+  if(!count(n))fail(label+'数量无效');
+  if(n>12_000_000/arity)skip(label+'数量超出单个访问器检查上限');
+  if(indices){
+   if(a.type!=='SCALAR'||!unsigned(t)||(a.normalized!==undefined&&a.normalized!==false))
+    fail('索引必须是未归一化的无符号 8、16 或 32 位标量');
+   reserve(n);
+  }else if(a.type!==(uv?'VEC2':'VEC3')||!width(t))fail(label+'的属性维度或类型无效');
+  const view=a.bufferView;
+  if(view===undefined&&a.byteOffset!==undefined)fail(label+'没有缓冲视图却指定了偏移');
+  if(view===undefined&&a.extensions!==undefined&&a.sparse===undefined)skip(label+'依赖额外扩展，没有可核验的内置数据');
+  // glTF initializes the base accessor to zero when bufferView is absent.
+  const base=view===undefined?()=>0:column(view,a.byteOffset??0,t,arity,n,label);
+  if(a.sparse===undefined)return base;
+  const s=a.sparse,it=s?.indices?.componentType;
+  if(!count(s?.count)||s.count>n||!unsigned(it))fail(label+'的稀疏声明无效');
+  reserve(s.count);
+  const at=column(s.indices.bufferView,s.indices.byteOffset??0,it,1,s.count,'稀疏选择器',true);
+  const values=column(s.values?.bufferView,s.values?.byteOffset??0,t,arity,s.count,'稀疏替换值',true);
+  for(let k=0,prev=-1;k<s.count;k++){
+   const next=at(k);
+   if(next<=prev||next>=n)fail(label+'的稀疏选择器越界或没有严格递增');
+   prev=next;
+  }
+  if(!indices)return;
+  let k=0,next=at(0);
+  return i=>{
+   if(i!==next)return base(i);
+   const x=values(k++);next=k<s.count?at(k):-1;return x;
+  };
+ };
+}
+
+// Count open chains and 4-point strands from connectivity, never from a vertex
+// count divided by four. Isolated vertices, loops and branching are different.
+function lineGraph(n){
+ const parent=new Int32Array(n).fill(-1),degree=new Uint32Array(n);
+ let repeated=0;
+ function root(i){
+  while(parent[i]>=0){if(parent[parent[i]]>=0)parent[i]=parent[parent[i]];i=parent[i];}
+  return i;
+ }
+ return {
+  link(a,b){
+   if(a===b){repeated++;return;}
+   degree[a]++;degree[b]++;
+   let x=root(a),y=root(b);if(x===y)return;
+   if(parent[x]>parent[y])[x,y]=[y,x];
+   parent[x]+=parent[y];parent[y]=x;
+  },
+  addTo(total){
+   const ends=new Int32Array(n);
+   for(let i=0;i<n;i++){
+    if(!degree[i])total.孤立顶点++;
+    else if(degree[i]===1)ends[root(i)]++;
+    else if(degree[i]>2){total.分叉顶点++;ends[root(i)]=-n-1;}
+   }
+   for(let i=0;i<n;i++)if(parent[i]<-1){
+    if(ends[i]===2){total.开放链++;if(parent[i]===-4)total.四点链++;}
+    else if(!ends[i])total.闭环++;
+    else total.分叉连通块++;
+   }
+   total.自连边+=repeated;
+  }
+ };
+}
+
+function scanPrimitive(row,p,ctx,line){
+ const {acc,reader}=ctx,mode=p?.mode===undefined?4:p.mode;
+ if(!valid(mode,7))fail('绘制模式无效');
+ if(p?.extensions?.KHR_draco_mesh_compression!==undefined)skip('Draco 压缩图元，未解码');
+ const ref=p?.attributes?.POSITION;
+ if(ref===undefined)skip('缺少标准 POSITION，无法判断索引上限');
+ if(!valid(ref,acc.length))fail('POSITION 访问器引用无效');
+ const position=acc[ref];
+ reader(position,false);
+ const n=position.count,auto=p.indices===undefined;
+ if(!auto&&!valid(p.indices,acc.length))fail('索引访问器引用无效');
+ const a=auto?null:acc[p.indices],read=auto?i=>i:reader(a,true),length=auto?n:a.count;
+ row.数量=length;
+ if(!auto){
+  row.位宽=width(a.componentType)*8;
+  row.稀疏替换数=a.sparse?.count??0;
+  row.零初始化=a.bufferView===undefined;
+  if(valid(a.bufferView,ctx.views.length)){
+   row.索引缓冲视图=a.bufferView;
+   if(ctx.views[a.bufferView]?.byteStride!==undefined)row.非标准索引步长=true;
+  }
+ }
+ const badLength=mode===1?length%2!==0:mode===4?length%3!==0:mode===2||mode===3?length<2:mode>=5?length<3:false;
+ const graph=line&&!badLength&&n<=250000&&n<=ctx.graphBudget?lineGraph(n):null;
+ if(graph)ctx.graphBudget-=n;
+ let low=auto?0:Infinity,high=auto?n-1:-1,maxAt=auto?n-1:0,first=null,bad=0,prev=0,head=0;
+ // No array of indices or coordinates is ever retained. Implicit ranges have a
+ // known maximum; only visit them if line connectivity is actually needed.
+ if(!auto||graph){
+  for(let k=0;k<length;k++){
+   const x=read(k);
+   if(x<low)low=x;
+   if(x>high){high=x;maxAt=k;}
+   if(x>=n){if(!bad)first={位置:k,值:x};bad++;}
+   if(graph&&!bad){
+    if(k===0)head=x;
+    else if(mode!==1||k%2)graph.link(prev,x);
+    prev=x;
+   }
+  }
+  if(graph&&!bad&&mode===2)graph.link(prev,head);
+ }
+ row.实际最小=low;row.实际最大=high;row.最大索引位置=maxAt;
+ row.首个越界=first;row.越界个数=bad;
+ if(!auto){
+  const mismatch=(v,x)=>v!==undefined&&(!Array.isArray(v)||v.length!==1||v[0]!==x);
+  row.声明范围不符=mismatch(a.min,low)||mismatch(a.max,high);
+  row.包含保留索引=high===2**row.位宽-1;
+ }
+ if(badLength)row.长度与拓扑不符=true;
+ if(bad){row.状态='越界';return;}
+ if(badLength)fail('索引数量与绘制模式不匹配');
+ if(row.包含保留索引)fail('包含该位宽保留的最大索引，请使用更宽的索引类型');
+ if(graph)graph.addTo(line);
+ row.状态='范围正常';
+ row.绘制索引数=mode===2?2*length:mode===3?2*(length-1):mode>=5?3*(length-2):length;
+ if(line&&graph)line.已分析连通性图元++;
+}
+
+function sceneInfo(j){
+ const nodes=arr(j.nodes),mesh=arr(j.meshes),scenes=arr(j.scenes),parents=new Int32Array(nodes.length).fill(-1);
+ const selected=j.scene===undefined?0:j.scene;
+ const seen=new Set(),target=new Set(),multiplicity=new Uint32Array(mesh.length);
+ const stats={场景数:scenes.length,显式指定场景:j.scene!==undefined,根节点:0,场景引用异常:0,节点引用异常:0,
+  多父级或重复子节点:0,循环或依附循环节点:0,重复网格实例:0,相机节点:0,蒙皮网格节点:0};
+ if(j.scenes!==undefined&&!Array.isArray(j.scenes))stats.场景引用异常++;
+ if(scenes.length&&!valid(selected,scenes.length)||!scenes.length&&j.scene!==undefined)stats.场景引用异常++;
+ let links=0;
+ for(const [i,node] of nodes.entries()){
+  const children=arr(node?.children);
+  if((links+=children.length)>524288)err('GLB 子节点引用过多，未完整检查。');
+  if(!obj(node)||node.children!==undefined&&!Array.isArray(node.children))stats.节点引用异常++;
+  for(const c of children){
+   if(!valid(c,nodes.length))stats.节点引用异常++;
+   else if(parents[c]!==-1)stats.多父级或重复子节点++;
+   else parents[c]=i;
+  }
+ }
+ // Traverse a forest without recursion, even for a deep or cyclic input.
+ const roots=[],childrenByParent=[];
+ for(let i=0;i<nodes.length;i++)if(parents[i]<0)roots.push(i);
+ for(const i of roots)childrenByParent.push(i);
+ for(let k=0;k<childrenByParent.length;k++){
+  const parent=childrenByParent[k];
+  for(const c of arr(nodes[parent]?.children))if(valid(c,nodes.length)&&parents[c]===parent){
+   childrenByParent.push(c);parents[c]=-2;
+  }
+ }
+ stats.循环或依附循环节点=nodes.length-childrenByParent.length;
+ const scene=scenes.length&&valid(selected,scenes.length)?scenes[selected]:null;
+ if(scenes.length&&(!obj(scene)||scene.nodes!==undefined&&!Array.isArray(scene.nodes)))stats.场景引用异常++;
+ const sceneRoots=scenes.length?arr(scene?.nodes):roots;
+ if(sceneRoots.length>262144)err('GLB 场景根节点过多，未完整检查。');
+ for(const n of sceneRoots){
+  if(!valid(n,nodes.length)||seen.has(n)||parents[n]!==-1)stats.场景引用异常++;
+  if(valid(n,nodes.length))seen.add(n);
+ }
+ stats.根节点=seen.size;
+ const rootSet=new Set(seen),skinned=new Set();
+ for(const id of seen){
+  const n=nodes[id],i=n?.mesh;
+  if(n?.camera!==undefined)stats.相机节点++;
+  if(valid(i,mesh.length)){
+   target.add(i);
+   if(multiplicity[i]++)stats.重复网格实例++;
+   if(n.skin!==undefined){stats.蒙皮网格节点++;skinned.add(i);}
+  }else if(i!==undefined)stats.节点引用异常++;
+  for(const c of arr(n?.children))if(valid(c,nodes.length))seen.add(c);
+ }
+ return {seen,target,stats,rootSet,skinned,multiplicity,number:scenes.length&&valid(selected,scenes.length)?selected:null};
+}
+
+function rigInfo(j,scene){
+ const nodes=arr(j.nodes),acc=arr(j.accessors),skins=arr(j.skins);
+ const skin={关节引用:0,关节引用异常:0,无关节蒙皮:0,无效蒙皮节点:0,逆绑定矩阵异常:0};
+ for(const s of skins){
+  const joints=arr(s?.joints);
+  skin.关节引用+=joints.length;
+  if(!joints.length)skin.无关节蒙皮++;
+  for(const id of joints)if(!valid(id,nodes.length))skin.关节引用异常++;
+  const m=s?.inverseBindMatrices;
+  if(m!==undefined&&(!valid(m,acc.length)||acc[m]?.type!=='MAT4'||acc[m]?.count!==joints.length))skin.逆绑定矩阵异常++;
+ }
+ for(const n of nodes)if(n?.skin!==undefined&&(!valid(n.skin,skins.length)||!valid(n.mesh,arr(j.meshes).length)))skin.无效蒙皮节点++;
+ const animation={空动作:0,通道:0,采样器:0,位移通道:0,旋转通道:0,缩放通道:0,形态权重通道:0,其他通道:0,
+  根节点位移通道:0,相机节点通道:0,场景外通道:0,线性:0,阶梯:0,三次样条:0,其他插值:0,
+  动画目标异常:0,重复通道:0,采样器异常:0,输入输出异常:0,最大单动作通道:0,最大单轨关键帧:0};
+ for(const clip of arr(j.animations)){
+  const channels=arr(clip?.channels),samplers=arr(clip?.samplers),targets=new Set();
+  animation.通道+=channels.length;animation.采样器+=samplers.length;
+  if(animation.通道>262144||animation.采样器>262144)err('GLB 动画记录过多，未完整检查。');
+  if(!channels.length)animation.空动作++;
+  animation.最大单动作通道=Math.max(animation.最大单动作通道,channels.length);
+  for(const sampler of samplers){
+   const kind=sampler?.interpolation??'LINEAR';
+   if(kind==='LINEAR')animation.线性++;
+   else if(kind==='STEP')animation.阶梯++;
+   else if(kind==='CUBICSPLINE')animation.三次样条++;
+   else animation.其他插值++;
+  }
+  for(const ch of channels){
+   const path=ch?.target?.path,id=ch?.target?.node;
+   if(path==='translation'){animation.位移通道++;if(scene.rootSet.has(id))animation.根节点位移通道++;}
+   else if(path==='rotation')animation.旋转通道++;
+   else if(path==='scale')animation.缩放通道++;
+   else if(path==='weights')animation.形态权重通道++;
+   else{animation.其他通道++;continue;}
+   if(!valid(id,nodes.length)||!obj(nodes[id])||nodes[id].matrix!==undefined)animation.动画目标异常++;
+   else{
+    if(!scene.seen.has(id))animation.场景外通道++;
+    if(nodes[id].camera!==undefined)animation.相机节点通道++;
+    const key=id+':'+path;
+    if(targets.has(key))animation.重复通道++;
+    targets.add(key);
+   }
+   if(!valid(ch.sampler,samplers.length)||!obj(samplers[ch.sampler])){animation.采样器异常++;continue;}
+   const s=samplers[ch.sampler],input=valid(s.input,acc.length)?acc[s.input]:null,output=valid(s.output,acc.length)?acc[s.output]:null;
+   if(count(input?.count)&&input.count<=12_000_000)animation.最大单轨关键帧=Math.max(animation.最大单轨关键帧,input.count);
+   const size=s.interpolation==='CUBICSPLINE'?3:1;
+   if(input?.type!=='SCALAR'||input.componentType!==5126||!count(input.count)||!count(output?.count)||
+      output.type!==(path==='rotation'?'VEC4':path==='weights'?'SCALAR':'VEC3')||
+      (path!=='weights'&&output.count!==input.count*size))animation.输入输出异常++;
+  }
+ }
+ return {蒙皮统计:skin,动画统计:animation};
+}
+
+// An image, a material slot, and a usable set of per-point coordinates are
+// distinct. Only inspect attribute layout; never copy UV coordinates out.
+function checkUV(attrs,n,ctx){
+ if(attrs.TEXCOORD_0===undefined)return '缺少首套UV';
+ const i=attrs.TEXCOORD_0;
+ if(!valid(i,ctx.acc.length))return '首套UV不匹配';
+ const a=ctx.acc[i];
+ if(!a||!n||a.count!==n)return '首套UV不匹配';
+ if(a.bufferView===undefined&&!a.sparse)return '首套UV未核验';
+ try{ctx.uvReader(a,false,true);return '有首套UV';}
+ catch(e){
+  if(!(e instanceof Finding))throw e;
+  return e.incomplete?'首套UV未核验':'首套UV不匹配';
+ }
+}
+
+function audit(j,b,scene){
+ const list=arr(j.meshes),acc=arr(j.accessors),views=arr(j.bufferViews),mats=arr(j.materials),textures=arr(j.textures);
+ const ctx={acc,views,reader:readers(j,b),uvReader:readers(j,b),graphBudget:500000};
+ const group=()=>({图元:0,显式索引图元:0,顺序索引图元:0,已核验图元:0,已核验元素:0,越界图元:0,越界索引:0,
+  结构异常图元:0,未核验图元:0,首个越界:null,最大越界:null,首个异常:null,首个未核验:null});
+ const active=group(),inactive=group(),points=group();
+ const line={图元:0,顶点含实例:0,线段含实例:0,有首套UV:0,缺少首套UV:0,首套UV不匹配:0,首套UV未核验:0,仅有其他UV:0,有顶点色:0,有底色纹理:0,有蒙皮属性:0,
+  已分析连通性图元:0,未分析连通性图元:0,开放链:0,四点链:0,孤立顶点:0,闭环:0,分叉顶点:0,分叉连通块:0,自连边:0};
+ const geometry={有首套UV:0,有顶点色:0,有法线:0,有蒙皮属性:0,有形态键:0,属性数量异常:0,蒙皮配对异常:0,
+  材质引用异常:0,已通过范围检查的顶点含实例:0,已通过范围检查的绘制索引含实例:0,场景内空网格:0,
+  声明范围不符:0,非标准索引步长:0,含保留索引:0,位置全零初始化:0,索引全零初始化:0};
+ const rows=[],good=[];
+ let total=0;
+ function inspect(i,inside){
+  const entries=arr(list[i]?.primitives);
+  if(inside&&!entries.length)geometry.场景内空网格++;
+  for(const [k,p] of entries.entries()){
+   total++;
+   const m=p?.mode===undefined?4:p.mode,attrs=obj(p?.attributes)&&!Array.isArray(p.attributes)?p.attributes:{},ref=attrs.POSITION,idx=p?.indices;
+   const pos=valid(ref,acc.length)?acc[ref]:null,n=ordinal(pos?.count),isLine=inside&&valid(m,4)&&m!==0;
+   const scope=!inside?inactive:m===0?points:active;
+   const row={网格:i,图元:k,默认场景:inside,拓扑:modes[valid(m,7)?m:7],
+    POSITION访问器:ordinal(ref),顶点数:n,最大合法索引:n?n-1:null,索引访问器:idx===undefined?'顺序':ordinal(idx)};
+   scope.图元++;
+   if(idx===undefined)scope.顺序索引图元++;else scope.显式索引图元++;
+   const has=key=>valid(attrs[key],acc.length)&&acc[attrs[key]]?.count===n;
+   const uv=inside&&m!==0?checkUV(attrs,n,ctx):null,color=has('COLOR_0'),skin=has('JOINTS_0')&&has('WEIGHTS_0');
+   const mat=valid(p?.material,mats.length)?mats[p.material]:null;
+   if(inside&&m!==0){
+    if(uv==='有首套UV')geometry.有首套UV++;
+    if(color)geometry.有顶点色++;
+    if(skin)geometry.有蒙皮属性++;
+    if(has('NORMAL'))geometry.有法线++;
+    if(arr(p?.targets).length)geometry.有形态键++;
+    if(p?.material!==undefined&&!mat)geometry.材质引用异常++;
+    if(pos&&pos.bufferView===undefined&&!pos.sparse)geometry.位置全零初始化++;
+    if(Object.values(attrs).some(a=>!valid(a,acc.length)||acc[a]?.count!==n))geometry.属性数量异常++;
+    if(scene.skinned.has(i)&&!skin||[0,1,2].some(q=>(attrs['JOINTS_'+q]===undefined)!==(attrs['WEIGHTS_'+q]===undefined)))geometry.蒙皮配对异常++;
+   }
+   if(isLine){
+    line.图元++;
+    line[uv]++;row.逐点UV=uv;
+    if(uv==='缺少首套UV'&&Object.keys(attrs).some(k=>/^TEXCOORD_[1-9][0-9]*$/.test(k)))line.仅有其他UV++;
+    if(color)line.有顶点色++;
+    if(skin)line.有蒙皮属性++;
+    if(valid(mat?.pbrMetallicRoughness?.baseColorTexture?.index,textures.length))line.有底色纹理++;
+   }
+   try{scanPrimitive(row,p,ctx,isLine?line:null);}
+   catch(e){
+    if(!(e instanceof Finding))throw e;
+    row.状态=e.incomplete?'未核验':'结构异常';row.原因=e.message;
+   }
+   if(row.实际最大!==undefined){scope.已核验图元++;scope.已核验元素+=row.数量;}
+   if(row.状态==='越界'){
+    scope.越界图元++;scope.越界索引+=row.越界个数;
+    scope.首个越界??=row;
+    if(!scope.最大越界||scope.最大越界.实际最大<row.实际最大)scope.最大越界=row;
+   }else if(row.状态==='未核验'){scope.未核验图元++;scope.首个未核验??=row;}
+   else if(row.状态==='结构异常'){scope.结构异常图元++;scope.首个异常??=row;}
+   if(inside&&m!==0){
+    if(row.声明范围不符)geometry.声明范围不符++;
+    if(row.非标准索引步长)geometry.非标准索引步长++;
+    if(row.包含保留索引)geometry.含保留索引++;
+    if(row.零初始化&&!row.稀疏替换数)geometry.索引全零初始化++;
+    if(row.状态==='范围正常'){
+     const copies=scene.multiplicity[i];
+     geometry.已通过范围检查的顶点含实例+=copies*n;
+     geometry.已通过范围检查的绘制索引含实例+=copies*row.绘制索引数;
+     if(isLine){line.顶点含实例+=copies*n;line.线段含实例+=copies*row.绘制索引数/2;}
+    }
+   }
+   const array=row.状态==='范围正常'?good:rows;
+   if(array.length<128)array.push(row);
+  }
+ }
+ for(const i of scene.target)inspect(i,true);
+ for(let i=0;i<list.length;i++)if(!scene.target.has(i))inspect(i,false);
+ line.未分析连通性图元=line.图元-line.已分析连通性图元;
+ const details=rows.concat(good).slice(0,128);
+ const s=scene.stats;
+ const malformed=s.场景引用异常||s.节点引用异常||s.多父级或重复子节点||s.循环或依附循环节点||geometry.场景内空网格;
+ const verdict=active.越界图元?'越界':malformed||active.结构异常图元?'结构异常':
+   active.未核验图元?'未完整核验':!active.图元?'没有可绘制图元':'未发现越界';
+ return {索引核验:{结论:verdict,默认场景:active,场景外:inactive,场景内点图元:points,明细:details,省略明细:total-details.length},
+  网格统计:geometry,线段与毛发:line};
+}
+
+function explain(report){
+ const {索引核验:index,网格统计:geo,线段与毛发:lines,动画统计:anim}=report;
+ const a=index.默认场景,b=index.场景外,row=a.首个越界??a.首个异常??a.首个未核验;
+ const hints=[];
+ if(a.首个越界){
+  const first=row.首个越界;
+  hints.push('网格 '+row.网格+' / 图元 '+row.图元+'（'+row.拓扑+'）有 '+row.顶点数+' 个顶点，只能引用 0 至 '+row.最大合法索引+'。第 '+(first.位置+1)+' 个索引首次越界，值为 '+first.值+'；实际最大值为 '+row.实际最大+'。');
+  hints.push('请核对导出时的分段和顶点重编号：每个图元的索引只能指向它自己的 POSITION。改贴图、重连网络或强行截断索引都不能修复几何。');
+ }else if(row)hints.push('网格 '+row.网格+' / 图元 '+row.图元+'：'+row.原因+'。');
+ else if(index.结论==='结构异常')hints.push('场景根节点、节点层级或网格引用异常，请检查默认场景及父子关系。');
+ else if(a.图元)hints.push('默认场景的 '+a.已核验图元+' 个线／面图元共 '+a.已核验元素+' 个索引均在范围内。这里只核验几何索引，不保证材质和动作能正常播放。');
+ if(a.首个越界&&a.结构异常图元)hints.push('另有 '+a.结构异常图元+' 个图元结构异常。');
+ if(a.未核验图元)hints.push('有 '+a.未核验图元+' 个默认场景图元无法完整核验，不计作通过。');
+ if(b.越界图元||b.结构异常图元||b.未核验图元)hints.push('未被默认场景引用的图元另计：越界 '+b.越界图元+' 个，结构异常 '+b.结构异常图元+' 个，未核验 '+b.未核验图元+' 个。');
+ if(index.场景内点图元.图元)hints.push('点图元不参与当前工作台的线／面绘制，已单列。');
+ if(geo.声明范围不符)hints.push('索引的 min/max 声明与实际数据不符，结论以逐项读取的值为准。');
+ if(geo.属性数量异常||geo.蒙皮配对异常)hints.push('顶点属性数量或蒙皮属性配对不一致，需检查导出的 UV、颜色、关节和权重。');
+ if(geo.非标准索引步长||geo.含保留索引)hints.push('发现非标准索引步长或保留的最大索引值，建议重新导出标准索引缓冲。');
+ if(geo.位置全零初始化||geo.索引全零初始化)hints.push('部分访问器未提供缓冲数据；按标准零初始化，不代表有实际可见的几何。');
+ if(geo.已通过范围检查的顶点含实例>2000000||geo.已通过范围检查的绘制索引含实例>6000000)hints.push('场景包含重复实例后的顶点数或绘制索引数超过工作台预算，建议分批预览。');
+ if(!lines.图元)hints.push('默认场景未发现标准线段。如需单独导出网格毛发，请确认网格中有边，并开启导出松散边；三角面和点不会自动还原为发丝。');
+ else{
+  if(lines.未分析连通性图元)hints.push('有 '+lines.未分析连通性图元+' 个线图元因索引问题或预算限制没有分析连通性。');
+  if(lines.已分析连通性图元&&!lines.开放链)hints.push('已分析的线未形成无分叉开放链，无法直接用于逐根梳理。');
+  if(lines.顶点含实例>250000)hints.push('线顶点超过 25 万，超出当前梳理仿真的点数预算。');
+  const uv=[];
+  if(lines.缺少首套UV){
+   const intro=index.结论==='未发现越界'&&lines.缺少首套UV===lines.图元?'可显示线网格，但没有逐点 UV，贴图不能定位。':'';
+   uv.push(intro+lines.缺少首套UV+' 个线图元缺少 TEXCOORD_0。这不代表图片丢失，重新选择 PNG 也不能补出坐标。');
+   uv.push(lines.仅有其他UV?'检测到其他 UV 通道。请核对毛发使用的坐标能否导出为首套 UV。':'请确认导出插件将每个毛发点的贴图坐标写入 TEXCOORD_0，数量与 POSITION 一致。');
+  }
+  if(lines.首套UV不匹配)uv.push(lines.首套UV不匹配+' 个线图元的 TEXCOORD_0 与顶点不匹配或数据无效。每个顶点需一对可读取的 UV 坐标。');
+  if(lines.首套UV未核验)uv.push(lines.首套UV未核验+' 个线图元的 TEXCOORD_0 无法核验，不能确认贴图可定位。');
+  if(index.结论==='未发现越界')hints.unshift(...uv);else hints.push(...uv);
+ }
+ if(anim.根节点位移通道||anim.相机节点通道)hints.push('检测到根节点位移或相机节点动画。角色自身位移也可能改变画面构图；仅凭通道数量不能判定镜头跳动原因。');
+ if(anim.输入输出异常||anim.动画目标异常||anim.采样器异常||anim.重复通道)hints.push('动作通道、目标或采样器存在异常，请检查导出时的动画数据。');
+ if(report.必需但工作台未支持的扩展数)hints.push('包含当前工作台不支持的必需扩展；即使普通索引正常也可能无法导入。');
+ if(report.外部图像引用数.local||report.外部图像引用数.remote)hints.push('检测到外部图像引用，未读取；请在导出 GLB 时嵌入图像。');
+ if(index.省略明细)hints.push('仅展示 128 条图元明细，异常优先。汇总仍包含其余图元。');
+ return hints;
+}
+
 function summarize(buf){
  const {j,b}=unpack(buf), nodes=arr(j.nodes),mesh=arr(j.meshes),views=arr(j.bufferViews),acc=arr(j.accessors);
+ // Limit metadata fan-out separately from binary scan and output budgets.
+ for(const items of [nodes,mesh,views,acc,j.images,j.textures,j.extensionsUsed,j.extensionsRequired,j.scenes,j.animations,j.skins,j.materials])
+  if(arr(items).length>262144)err('GLB 元数据条目过多，未完整检查。');
+ let parts=0;
+ for(const m of mesh)if((parts+=arr(m?.primitives).length)>131072)err('GLB 图元过多，未完整检查。');
  const primitives=()=>Object.fromEntries(modes.map(k=>[k,0]));
- const all=primitives(),standard=primitives(),reachable=primitives();
+ const all=primitives(),reachable=primitives();
  const required=new Set(arr(j.extensionsRequired).filter(s=>typeof s==='string')),declared=new Set(arr(j.extensionsUsed).filter(s=>typeof s==='string'));
- const present=new Set([...required,...declared]),seen=new Set(),target=new Set(),priTargets=new Set();
- let sceneRoots;
- const scenes=arr(j.scenes), scene=Number.isInteger(j.scene)?j.scene:0;
- if(scenes.length)sceneRoots=arr(scenes[scene]?.nodes);
- else {
-  const children=new Set();
-  for(const n of nodes)for(const i of arr(n?.children))if(valid(i,nodes.length))children.add(i);
-  sceneRoots=nodes.flatMap((_,i)=>children.has(i)?[]:[i]);
- }
- const opened=[];
- const add=i=>{if(valid(i,nodes.length)&&!seen.has(i)){seen.add(i);opened.push(i);}};
- for(const i of sceneRoots)add(i);
- for(let offset=0;offset<opened.length;offset++){
-  const n=nodes[opened[offset]],i=n?.mesh;
-  if(valid(i,mesh.length))target.add(i);
-  for(const c of arr(n?.children))add(c);
- }
+ const present=new Set([...required,...declared]),priTargets=new Set();
+ const scene=sceneInfo(j),{seen,target}=scene;
  let hasMesh=0,reachableMesh=0;
  for(let i=0;i<nodes.length;i++)if(valid(nodes[i]?.mesh,mesh.length)){hasMesh++;if(seen.has(i))reachableMesh++;}
  let validPos=0,hasPosView=0,posCount=0,draco=0,meshopt=0,unknownExt=new Set(),extrasMesh=0,extrasNode=0;
  for(const v of views){
   for(const e of Object.keys(obj(v?.extensions)?v.extensions:{}))present.add(e);
-  if(v?.extensions?.EXT_meshopt_compression||v?.extensions?.KHR_meshopt_compression)meshopt++;
+  if(compressed(v))meshopt++;
  }
  for(const [i,m] of mesh.entries()){
   if(obj(m?.extras))extrasMesh++;
@@ -103,11 +533,11 @@ function summarize(buf){
    const mode=modes[valid(p?.mode,7)?p.mode:p?.mode===undefined?4:7];
    all[mode]++;
    if(target.has(i))reachable[mode]++;
-   if(p?.extensions?.KHR_draco_mesh_compression)draco++;
+   if(p?.extensions?.KHR_draco_mesh_compression!==undefined)draco++;
    for(const e of Object.keys(obj(p?.extensions)?p.extensions:{}))present.add(e);
    const a=valid(p?.attributes?.POSITION,acc.length)?acc[p.attributes.POSITION]:null;
    if(a?.type==='VEC3'&&Number.isSafeInteger(a.count)&&a.count>0){
-    validPos++;standard[mode]++;
+    validPos++;
     if(target.has(i))priTargets.add(i);
     if(valid(a.bufferView,views.length)||valid(a.sparse?.values?.bufferView,views.length))hasPosView++;
     if(posCount+a.count<=Number.MAX_SAFE_INTEGER)posCount+=a.count;
@@ -120,6 +550,7 @@ function summarize(buf){
  }
  for(const e of present)if(!advertisedKnown.includes(e))unknownExt.add(e);
  const mime={},signature={},external={local:0,remote:0},database=arr(j.images);
+ let mismatch=0;
  for(const im of database){
   let raw=null,contentType=im?.mimeType;
   if(typeof im?.uri==='string'){
@@ -136,6 +567,7 @@ function summarize(buf){
    if(v?.buffer===0&&valid(o,b.length)&&Number.isSafeInteger(l)&&l>0&&l<=b.length-o)raw=b.subarray(o,o+Math.min(l,12));
   }
   const byType=advertised(contentType),byData=raw?imageFamily(raw):'未读取到内嵌头';
+  if(raw&&byType!=='其他或未声明'&&byType!==byData)mismatch++;
   mime[byType]=(mime[byType]??0)+1;
   signature[byData]=(signature[byData]??0)+1;
  }
@@ -146,11 +578,16 @@ function summarize(buf){
  else if(!priTargets.size)hints.push('默认场景有网格声明，但未找到标准 POSITION 访问器；可能使用专用扩展、压缩或数据不完整。');
  else if(!hasPosView)hints.push('存在 POSITION 声明，但没有可见的标准位置缓冲引用；需核对压缩或导出方式。');
  if(draco||meshopt)hints.push('有标准几何压缩声明；此检查不解码，不能据此确认几何一定有效。');
- if(!draco&&!meshopt&&reachableMesh&&Object.values(standard).some(Boolean))hints.push('声明与可解码是两回事；此工具不会解码或判断渲染。');
+ if(mismatch)hints.push('内嵌图像的 MIME 与文件头不一致，请检查纹理导出格式。');
  if((signature.KTX2||mime.KTX2||basis))hints.push('检测到 KTX2 或 BasisU 声明，属于纹理格式，不等于几何被压缩。');
  if(unknownExt.size)hints.push('存在未识别扩展；未输出扩展名称或内部内容。');
  const report={
-  版本:'GLB 2.0', 节点:nodes.length, 网格:mesh.length, 网格节点:hasMesh, 默认场景可达节点:seen.size,
+  版本:'GLB 2.0', 默认场景编号:scene.number,场景统计:scene.stats,
+  ...audit(j,b,scene),...rigInfo(j,scene),
+  缓冲区:arr(j.buffers).length,缓冲视图:views.length,访问器:acc.length,稀疏访问器:acc.filter(a=>a?.sparse!==undefined).length,
+  材质:arr(j.materials).length,有底色纹理材质:arr(j.materials).filter(m=>m?.pbrMetallicRoughness?.baseColorTexture!==undefined).length,
+  图像声明与文件头不符:mismatch,必需但工作台未支持的扩展数:[...required].filter(s=>s!=='KHR_materials_unlit'&&s!=='KHR_texture_basisu').length,
+  节点:nodes.length, 网格:mesh.length, 网格节点:hasMesh, 默认场景可达节点:seen.size,
   默认场景可达网格节点:reachableMesh, 默认场景引用网格:target.size,
   图元模式:all, 可达网格图元模式:reachable, 含标准POSITION图元:validPos, 有位置缓冲引用图元:hasPosView,
   含POSITION网格在默认场景:priTargets.size, 蒙皮:arr(j.skins).length, 动画:arr(j.animations).length,
@@ -159,27 +596,51 @@ function summarize(buf){
   已识别压缩扩展:[...present].filter(k=>foreground.has(k)).sort(), 未识别扩展数:unknownExt.size,
   必需的未识别扩展数:[...unknownExt].filter(s=>required.has(s)).length, 含额外字段网格:extrasMesh, 含额外字段节点:extrasNode
  };
- return {report,hints};
+ return {report,hints:[...explain(report),...hints]};
 }
 
 const select=document.querySelector('#source'),out=document.querySelector('#out'),status=document.querySelector('#status'),copy=document.querySelector('#copy');
-let ticket=0;
+const result=document.querySelector('#result'),key=document.querySelector('#key'),metrics=document.querySelector('#metrics'),tips=document.querySelector('#tips'),notice=document.querySelector('#notice');
+const openButton=document.querySelector('#open');
+let busy=false;
+function display(report,hints){
+ const d=report.索引核验,a=d.默认场景;
+ const lines=report.线段与毛发,uvProblems=lines.图元-lines.有首套UV;
+ result.dataset.tone=d.结论==='未发现越界'?(uvProblems?'warn':'pass'):d.结论==='越界'||d.结论==='结构异常'?'error':'warn';
+ status.textContent='默认场景 · '+(d.结论==='越界'?'网格索引越界':d.结论)+(uvProblems&&d.结论==='未发现越界'?' · 线段 UV 提示':'');
+ key.textContent=hints[0]??'';
+ const labels=[['线／面图元',a.图元],['越界图元',a.越界图元],[uvProblems?'待查线段 UV':'未核验图元',uvProblems||a.未核验图元],['四点开放链',report.线段与毛发.四点链],['动画片段',report.动画]];
+ for(const [label,count] of labels){
+  const el=document.createElement('span'),value=document.createElement('b');
+  value.textContent=String(count);el.append(label,value);metrics.append(el);
+ }
+ for(const hint of hints.slice(1)){const item=document.createElement('li');item.textContent=hint;tips.append(item);}
+ out.value=JSON.stringify(report,null,2);copy.disabled=false;
+}
 async function analyze(f){
- const id=++ticket;
- out.value='';copy.disabled=true;
- if(!f)return;
- status.textContent='正在本机检查文件结构…';
- try {
+ if(busy||!f)return;
+ busy=true;openButton.disabled=true;copy.disabled=true;out.value='';
+ metrics.replaceChildren();tips.replaceChildren();key.textContent='';notice.textContent='';
+ result.dataset.tone='';status.textContent='正在本机核对结构与索引…';
+ try{
   if(f.size>LIMIT)err('文件超过 120 MiB。');
   const {report,hints}=summarize(await f.arrayBuffer());
-  if(id!==ticket)return;
-  status.textContent=hints.join(' ')||'结构统计已完成。';
-  out.value=JSON.stringify(report,null,2);copy.disabled=false;
- } catch(e){if(id===ticket)status.textContent=e?.message?.match(/GLB|MiB/)?.[0]?(e.message.match(/^(?:GLB [^。]+|不是有效的 GLB [^。]+|未找到有效的 GLB [^。]+|文件[^。]+MiB)[。]?$/)?.[0]??'读取失败，请确认文件完整。'):'读取失败，请确认文件完整。';}
+  display(report,hints);
+ }catch(e){
+  result.dataset.tone='error';status.textContent='未能完成检查';
+  key.textContent=e instanceof FileIssue?e.message:'读取失败，请确认文件完整。';
+ }finally{busy=false;openButton.disabled=false;}
 }
-document.querySelector('#open').onclick=()=>select.click();
+openButton.onclick=()=>select.click();
 select.onchange=()=>{const f=select.files[0];select.value='';analyze(f);};
 window.addEventListener('dragover',e=>e.preventDefault());
-window.addEventListener('drop',e=>{e.preventDefault();if(e.dataTransfer.files.length===1)analyze(e.dataTransfer.files[0]);});
-copy.onclick=async()=>{out.focus();out.select();try{await navigator.clipboard.writeText(out.value);status.textContent='已复制结构统计。';}catch{status.textContent='报告已选中，按 Ctrl+C / Command+C 复制。';}};
+window.addEventListener('drop',e=>{
+ e.preventDefault();
+ if(e.dataTransfer.files.length===1)analyze(e.dataTransfer.files[0]);
+ else notice.textContent='请每次只拖入一个 GLB 文件。';
+});
+copy.onclick=async()=>{
+ try{await navigator.clipboard.writeText(out.value);notice.textContent='已复制匿名报告。';}
+ catch{out.closest('details').open=true;out.focus();out.select();notice.textContent='报告已选中，请手动复制。';}
+};
 </script></html>

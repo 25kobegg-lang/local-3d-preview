@@ -11,7 +11,7 @@
 <body>
 <div class="studio">
   <!-- Left Narrow Tool & Asset Rail -->
-  <aside class="rail" aria-label="资产入口与运行状态">
+  <aside id="rail" class="rail" aria-label="资产入口与运行状态">
     <div class="rail-head">
       <a href="/" class="brand" aria-label="Fiberbench 首页">
         <span class="brand-icon" aria-hidden="true">
@@ -64,6 +64,7 @@
           </svg>
           <span>移除当前模型</span>
         </button>
+        <button type="button" id="reset-layout" class="nav-btn subtle">恢复面板宽度</button>
         <a id="inspect-asset" class="nav-btn subtle" href="./diagnostics.html" target="_blank" rel="noopener noreferrer">GLB 结构检查</a>
       </div>
     </nav>
@@ -72,15 +73,15 @@
       <div class="env-card">
         <div class="env-top">
           <span class="safe-badge"><i aria-hidden="true"></i>LOCAL ONLY</span>
-          <span class="env-ver">v0.4</span>
+          <span class="env-ver">v0.5.1</span>
         </div>
         <div class="env-row">
           <span class="env-k">图形引擎</span>
           <span id="gpu" class="env-v" role="status">正在检查显卡</span>
         </div>
         <div class="env-row">
-          <span class="env-k">绘制模式</span>
-          <span id="fps" class="env-v dim">本机实时绘制</span>
+          <span class="env-k">动画预览</span>
+          <span id="fps" class="env-v dim" title="播放时统计浏览器动画回调频率，不是素材帧率">未播放</span>
         </div>
         <p class="env-note">离线本地解析，不上传、不联网、不落盘保存。</p>
       </div>
@@ -88,6 +89,7 @@
   </aside>
 
   <!-- Center Stage Column: Compact Top Strip + Rounded Main Viewport + Horizontal Animation Bar -->
+  <div id="rail-grip" class="panel-grip" tabindex="0" role="separator" aria-label="调整左侧栏宽度" aria-orientation="vertical" aria-controls="rail" title="拖动或用方向键调整宽度，双击恢复"></div>
   <main class="center">
     <header class="stage-bar">
       <div class="asset-pill">
@@ -107,7 +109,9 @@
     <a id="inspect-error" class="inspect-link" href="./diagnostics.html" target="_blank" rel="noopener noreferrer" hidden>运行 GLB 本机结构检查</a>
 
     <section class="viewport-card" aria-label="3D 主视窗">
+      <div class="frame-area">
       <canvas hidden id="view" tabindex="0" aria-label="三维模型画布，拖动旋转，滚轮缩放；开启仿真后按住 Shift 拖动梳毛"></canvas>
+      </div>
       <div class="viewport-atmosphere" aria-hidden="true"></div>
 
       <!-- Floating Grouped Icon Toolbar (Camera & Orbit) -->
@@ -193,6 +197,10 @@
         <input id="time" class="v-slider" type="range" value="0" min="0" max="1" step=".001">
       </div>
 
+      <div class="timeline-options">
+        <label title="循环关闭时停在动作尾帧，避免首尾不同引起的跳变"><input id="loop" type="checkbox" checked>循环</label>
+        <label title="默认固定在动作首帧。开启后按模型包围盒跟随，适合长距离位移"><input id="follow" type="checkbox">镜头跟随</label>
+      </div>
       <div class="clip-box">
         <label for="clip" id="clip-label">动作</label>
         <select id="clip"></select>
@@ -202,7 +210,48 @@
   </main>
 
   <!-- Right Card-Based Parameter Inspector -->
-  <aside class="inspector" aria-label="毛发参数与资产概览">
+  <div id="inspector-grip" class="panel-grip" tabindex="0" role="separator" aria-label="调整右侧栏宽度" aria-orientation="vertical" aria-controls="inspector" title="拖动或用方向键调整宽度，双击恢复"></div>
+  <aside id="inspector" class="inspector" aria-label="相机、毛发参数与资产概览">
+    <details class="card camera-card" id="camera-card">
+      <summary><span class="card-title">自定义相机</span><span id="cam-status" class="card-tag">自由视角</span></summary>
+      <div class="camera-set">
+        <div class="line-actions">
+          <button type="button" class="tool-button" id="cam-capture" disabled>从当前视角创建</button>
+          <button type="button" class="tool-button" id="cam-release" disabled>退出相机</button>
+        </div>
+        <p id="cam-info" class="card-hint">先导入模型，再从视窗读取当前视角。</p>
+        <div class="cam-presets">
+          <select id="cam-pick" aria-label="切换已保存机位" disabled><option value="">已存机位</option></select>
+          <button type="button" class="tool-button" id="cam-save" disabled>保存</button>
+          <button type="button" class="tool-button" id="cam-delete" disabled>删除</button>
+        </div>
+        <p class="card-hint" id="cam-error" role="status" hidden></p>
+        <fieldset id="cam-editor" hidden>
+          <legend class="visually-hidden">Blender 坐标相机</legend>
+          <div class="camera-pair">
+            <label>投影<select id="cam-type"><option value="ORTHO">正交</option><option value="PERSP">透视</option></select></label>
+            <label>画幅<select id="cam-ratio"><option value="0">随视窗</option><option value="16/9">16 : 9</option><option value="9/16">9 : 16</option><option value="1/1">1 : 1</option><option value="4/3">4 : 3</option><option value="3/4">3 : 4</option></select></label>
+          </div>
+          <div id="cam-transform"></div>
+          <div class="camera-pair">
+            <label>传感器适配<select id="cam-fit"><option value="AUTO">自动</option><option value="HORIZONTAL">水平</option><option value="VERTICAL">垂直</option></select></label>
+            <label id="cam-lens-label">焦距 · mm<input type="number" id="cam-lens" step="1" min=".001"></label>
+            <label id="cam-scale-label">正交尺寸<input type="number" id="cam-scale" step=".1" min=".000001"></label>
+          </div>
+          <div id="cam-sensor" class="camera-pair">
+            <label>传感器宽 · mm<input type="number" id="cam-width" step="1" min=".01"></label>
+            <label>传感器高 · mm<input type="number" id="cam-height" step="1" min=".01"></label>
+          </div>
+          <div class="camera-pair">
+            <label>偏移 X<input type="number" id="cam-shiftX" step=".01"></label>
+            <label>偏移 Y<input type="number" id="cam-shiftY" step=".01"></label>
+            <label>近裁切<input type="number" id="cam-near" min=".000001" step=".01"></label>
+            <label>远裁切<input type="number" id="cam-far" min=".000001" step="1"></label>
+          </div>
+          <p class="card-hint">Blender 世界坐标 · Z 向上 · 方形像素。切换动作不移动此相机。机位只留在当前模型页。</p>
+        </fieldset>
+      </div>
+    </details>
     <!-- Card 1: Hair & Lighting Controls -->
     <section class="card">
       <div class="card-head">
@@ -260,6 +309,13 @@
         </label>
         <input id="sim-gravity" class="v-slider" type="range" min="0" max="2" step="0.05" value="0.85" disabled>
       </div>
+      <div class="field">
+        <label class="field-head" for="sim-inertia">
+          <span>动作惯性</span><output id="sim-inertia-value">100%</output>
+        </label>
+        <input id="sim-inertia" class="v-slider" type="range" min="0" max="200" step="5" value="100" aria-describedby="sim-motion" disabled>
+      </div>
+      <p class="card-hint" id="sim-motion" role="status">播放动作时，发梢受惯性影响，不必先梳毛。</p>
       <div class="field">
         <label class="field-head" for="sim-strength">
           <span>梳毛力度</span><output id="sim-strength-value">100%</output>

@@ -79,7 +79,7 @@ try {
  };
  await shot('Fiberbench_Synthetic_Workbench.png');
  const frame=()=>js("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))");
- const input=(id,value,type='input')=>js("(()=>{const e=document.getElementById('"+id+"');e.value='"+value+"';e.dispatchEvent(new Event('"+type+"'))})()");
+ const input=(id,value,type='input')=>js("(()=>{const e=document.getElementById('"+id+"');e.value='"+value+"';e.dispatchEvent(new Event('"+type+"',{bubbles:true}))})()");
  const click=id=>js("document.getElementById('"+id+"').click()",true);
  const base=await shot(null,true);
  await click('hair-replace');await wait(50);
@@ -220,7 +220,41 @@ try {
  await wait(250);await ask('Emulation.setDeviceMetricsOverride',{width:390,height:850,deviceScaleFactor:1,mobile:true});await wait(170);
  const narrow=await js("({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth})");assert.equal(narrow.width,narrow.scroll);
  await shot('Fiberbench_Responsive_390.png');
- const report={adapter,dynamics,controls,verifiedFiles:cases.map(g=>g[0][0]),widthChanged,leftChanged,orbitChanged,skinChanged,playChanged,stats,localRequests:appRequests.filter(u=>u.startsWith(origin+'/')).map(u=>u.slice(origin.length)),ktx2CanvasDiffersFromNoTexture:comparisons.size>0,externalAppRequestCount:0,externalImageBlocked:true,cspBlocked,persistence,narrow,exceptions};
+ await js("document.querySelector('#camera-card summary').click()");await click('cam-capture');await input('cam-type','PERSP');await frame();
+ assert.ok(await js("document.documentElement.scrollWidth===document.documentElement.clientWidth&&document.querySelector('#rail-grip').offsetWidth===0"));
+ await ask('Emulation.clearDeviceMetricsOverride');
+ // The local launcher and standalone HTML must both execute the exact hashed
+ // checker. Exercise a real invalid index and a healthy file without uploads.
+ const problem=makeFixture(),length=problem.readUInt32LE(12);
+ const doc=JSON.parse(problem.subarray(20,20+length).toString());
+ problem[28+length+doc.bufferViews[8].byteOffset+1]=19;
+ const badPath=path.join(temp,'invalid-local-indices.glb');
+ await fs.writeFile(badPath,problem);
+ const diagnostic=[];
+ for(const url of [origin+'/diagnostics.html',new URL('../diagnostics.html',import.meta.url).href]){
+  const since=requests.length;
+  await ask('Page.navigate',{url});
+  for(let k=0;k<100;k++){
+   if(await js("!!document.querySelector('#source')&&typeof summarize==='function'&&location.href==="+JSON.stringify(url)))break;
+   await wait(35);
+  }
+  const docNode=(await ask('DOM.getDocument')).root.nodeId;
+  const field=(await ask('DOM.querySelector',{nodeId:docNode,selector:'#source'})).nodeId;
+  for(const path of [badPath,imported]){
+   await ask('DOM.setFileInputFiles',{nodeId:field,files:[path]});
+   let anon='';
+   for(let j=0;j<100;j++){
+    anon=await js("document.querySelector('#out').value");if(anon)break;await wait(35);
+   }
+   assert.ok(!anon.includes('invalid-local-indices')&&!anon.includes('fresh-synthetic-weights'));
+   const d=JSON.parse(anon).索引核验;
+   if(path===badPath){assert.equal(d.结论,'越界');assert.equal(d.默认场景.首个越界.实际最大,19);}
+   else assert.equal(d.结论,'未发现越界');
+   diagnostic.push(d.结论);
+  }
+  assert.ok(requests.slice(since).every(r=>r.url===url||r.url===origin+'/favicon.ico'));
+ }
+ const report={adapter,dynamics,controls,diagnostic,verifiedFiles:cases.map(g=>g[0][0]),widthChanged,leftChanged,orbitChanged,skinChanged,playChanged,stats,localRequests:appRequests.filter(u=>u.startsWith(origin+'/')).map(u=>u.slice(origin.length)),ktx2CanvasDiffersFromNoTexture:comparisons.size>0,externalAppRequestCount:0,externalImageBlocked:true,cspBlocked,persistence,narrow,exceptions};
  assert.deepEqual(exceptions,[]);
  await fs.writeFile(path.join(artifacts,'Fiberbench_Browser_QA.json'),JSON.stringify(report,null,2)+'\n');
  console.log(JSON.stringify(report,null,2));await ask('Browser.close').catch(()=>{});

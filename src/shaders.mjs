@@ -1,5 +1,8 @@
 export const sceneShaders = `
-struct Camera { basis:vec4f, focus:vec4f, screen:vec4f, flags:vec4f };
+struct Camera {
+ basis:vec4f, focus:vec4f, screen:vec4f, flags:vec4f,
+ right:vec4f, up:vec4f, back:vec4f, lens:vec4f
+};
 @group(0) @binding(0) var<uniform> C:Camera;
 struct Material { color:vec4f, misc:vec4f, options:vec4f };
 @group(1) @binding(0) var<uniform> M:Material;
@@ -12,15 +15,15 @@ struct Material { color:vec4f, misc:vec4f, options:vec4f };
 @group(1) @binding(7) var<storage, read> FiberAttributes:array<f32>;
 @group(1) @binding(8) var<storage, read> FiberIndices:array<u32>;
 @group(1) @binding(9) var<uniform> LineMode:vec4f;
-fn clip(p:vec3f)->vec3f {
- let xyz=p-C.focus.xyz;
- let co=cos(C.basis.x);let si=sin(C.basis.x);
- let cp=cos(C.basis.y);let sp=sin(C.basis.y);
- let forward=-si*xyz.x+co*xyz.z;
- let right=co*xyz.x+si*xyz.z;
- let up=cp*xyz.y-sp*forward;
- let depth=sp*xyz.y+cp*forward;
- return vec3f(right/(C.basis.z*C.basis.w),up/C.basis.z,clamp(.5-depth/(C.basis.z*6.),.00001,.99999));
+fn viewDepth(p:vec3f)->f32{return dot(C.focus.xyz-p,C.back.xyz);}
+fn shadeDepth(p:vec3f)->f32{return clamp(.5+(viewDepth(p)-C.focus.w)/(C.basis.z*6.),.00001,.99999);}
+fn clip(p:vec3f)->vec4f {
+ let v=p-C.focus.xyz;
+ let depth=viewDepth(p);
+ let w=select(1.,depth,C.flags.w>.5);
+ let xy=vec2f(dot(v,C.right.xyz),dot(v,C.up.xyz))-C.lens.xy*w;
+ let z=select(shadeDepth(p),(depth-C.lens.z)*C.back.w,C.flags.z>.5);
+ return vec4f(xy/vec2f(C.right.w,C.up.w),z,w);
 }
 struct Solid{
  @builtin(position) coord:vec4f,
@@ -29,7 +32,7 @@ struct Solid{
  @location(2) pigment:vec4f
 };
 @vertex fn meshVertex(@location(0) p:vec3f,@location(1) n:vec3f,@location(2) uv:vec2f,@location(3) col:vec4f)->Solid{
- return Solid(vec4f(clip(p),1.),n,uv,col);
+ return Solid(clip(p),n,uv,col);
 }
 @fragment fn meshPixel(in:Solid,@builtin(front_facing) front:bool)->@location(0) vec4f{
  let tx=textureSample(MaterialImage,MaterialSampler,in.uv);
@@ -39,7 +42,7 @@ struct Solid{
  let n=normalize(in.norm+vec3f(0.000001));
  let key=normalize(vec3f(-.64,.82,.87));
  let fill=normalize(vec3f(.80,.24,-.52));
- let v=vec3f(-sin(C.basis.x)*cos(C.basis.y),sin(C.basis.y),cos(C.basis.x)*cos(C.basis.y));
+ let v=C.back.xyz;
  let hemi=.51+.13*n.y;
  let l=clamp(dot(n,key),0.,1.);
  let f=clamp(dot(n,fill),0.,1.);
@@ -49,18 +52,33 @@ struct Solid{
 
 struct LineDraw{
  @builtin(position) coord:vec4f,
- @location(0) metric:vec2f,
+ @location(0) @interpolate(linear) metric:vec2f,
  @location(1) @interpolate(flat) segmentLength:f32,
  @location(2) @interpolate(flat) direction:vec3f,
- @location(3) pigment:vec4f
+ @location(3) pigment:vec4f,
+ @location(4) distanceShade:f32
 };
 @vertex fn hairVertex(@builtin(vertex_index) v:u32,@builtin(instance_index) edge:u32)->LineDraw{
  let ia=FiberIndices[edge*2u]; let ib=FiberIndices[edge*2u+1u];
  let i=ia*3u; let j=ib*3u;
  let a=vec3f(Fibers[i],Fibers[i+1u],Fibers[i+2u]);
  let b=vec3f(Fibers[j],Fibers[j+1u],Fibers[j+2u]);
- let p=clip(a);let q=clip(b);
- let pixels=.5*C.screen.xy;let xy=(q.xy-p.xy)*pixels;
+ // Trim in camera depth before dividing by W. A strand crossing the near
+ // plane must not fan out behind the camera or reverse its screen direction.
+ var lo=0.;var hi=1.;
+ if(C.flags.z>.5){
+  let da=viewDepth(a);let db=viewDepth(b);
+  if(max(da,db)<C.lens.z || min(da,db)>C.lens.w){
+   return LineDraw(vec4f(0.,0.,2.,1.),vec2f(0.),0.,vec3f(0.),vec4f(0.),0.);
+  }
+  if(da!=db){
+   let t=(C.lens.zw-da)/(db-da);
+   lo=max(lo,min(t.x,t.y));hi=min(hi,max(t.x,t.y));
+  }
+ }
+ let start=mix(a,b,lo);let end=mix(a,b,hi);
+ let p=clip(start);let q=clip(end);
+ let pixels=.5*C.screen.xy;let xy=(q.xy/max(q.w,1e-7)-p.xy/max(p.w,1e-7))*pixels;
  let lengthPx=max(length(xy),.0001);let ux=xy/lengthPx;
  let uy=vec2f(-ux.y,ux.x);
  let endpoints=array<vec2f,6>(vec2f(0.,-1.),vec2f(1.,-1.),vec2f(0.,1.),vec2f(0.,1.),vec2f(1.,-1.),vec2f(1.,1.));
@@ -80,7 +98,10 @@ struct LineDraw{
   }
  }
  let screenOffset=uy*pt.y*margin+ux*.57*(2.*pt.x-1.);
- return LineDraw(vec4f(mix(p,q,pt.x)+vec3f(screenOffset/pixels,0.),1.),vec2f(pt.y*margin,pt.x*(lengthPx+1.14)-.57),lengthPx,normalize(b-a+vec3f(.00000001)),pigment);
+ let pos=select(p,q,pt.x>.5);
+ let projected=vec4f(pos.xy+screenOffset/pixels*pos.w,pos.zw);
+ return LineDraw(projected,vec2f(pt.y*margin,pt.x*(lengthPx+1.14)-.57),lengthPx,
+  normalize(b-a+vec3f(.00000001)),pigment,shadeDepth(select(start,end,pt.x>.5)));
 }
 struct HairOut{@location(0) weighted:vec4f,@location(1) coverage:vec4f};
 @fragment fn hairPixel(o:LineDraw)->HairOut{
@@ -90,10 +111,10 @@ struct HairOut{@location(0) weighted:vec4f,@location(1) coverage:vec4f};
  let ink=cross*ends*o.pigment.a;
  if(ink<.0008){discard;}
  let L=normalize(vec3f(-.63,.82,.85));
- let eye=vec3f(-sin(C.basis.x)*cos(C.basis.y),sin(C.basis.y),cos(C.basis.x)*cos(C.basis.y));
+ let eye=C.back.xyz;
  let dotH=dot(o.direction,normalize(L+eye));
  let softSheen=pow(max(0.,1.-dotH*dotH),1.7);
- let depth=o.coord.z;
+ let depth=o.distanceShade;
  let lit=.52+(.35*softSheen+.27*(1.-depth))*C.screen.w;
  let mass=ink*exp(-11.*(depth-.40));
  return HairOut(vec4f(o.pigment.rgb*lit*mass,mass),vec4f(ink));

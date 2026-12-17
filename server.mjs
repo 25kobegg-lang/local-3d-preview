@@ -15,9 +15,9 @@ if(!launch && (!Number.isInteger(p)||p<1024||p>65535)){
 const csp="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob:; connect-src 'none'; worker-src 'none'; font-src 'none'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; frame-src 'none'; manifest-src 'none'";
 const allowed=new Map([
  ['/index.html','text/html; charset=utf-8'],['/diagnostics.html','text/html; charset=utf-8'],['/styles.css','text/css; charset=utf-8'],
- ...['app','math','glb','demo','render','shaders','batches','import','foreign','parsers','ktx-info','ktx-decode','basis-module','basis-bytes','strand-sim','line-texture',...Array.from({length:7},(_,i)=>'basis-bytes-'+i)].map(s=>['/src/'+s+'.mjs','text/javascript; charset=utf-8'])
+ ...['app','camera','view-controls','math','glb','demo','render','shaders','batches','import','foreign','parsers','ktx-info','ktx-decode','basis-module','basis-bytes','strand-sim','line-texture',...Array.from({length:7},(_,i)=>'basis-bytes-'+i)].map(s=>['/src/'+s+'.mjs','text/javascript; charset=utf-8'])
 ]);
-const diagnosticCsp=csp.replace("'wasm-unsafe-eval'","'sha256-Y+HfkHwa/lFPPgTMjaQ0sE3VxqnneEby103lUtfaDHQ='").replace("style-src 'self'","style-src 'unsafe-inline'");
+const diagnosticCsp=csp.replace("'wasm-unsafe-eval'","'sha256-1ey6fr2FmY/ArII53hIgnMvy6+XxVwWAJSZlR6oLLEg='").replace("style-src 'self'","style-src 'unsafe-inline'");
 const heads={'Content-Security-Policy':csp,'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin','Permissions-Policy':'camera=(), microphone=(), geolocation=(), payment=(), usb=()','Cache-Control':'no-store','X-Frame-Options':'DENY'};
 const server = http.createServer((req,res)=>{
  Object.entries(heads).forEach(([k,v])=>res.setHeader(k,v));

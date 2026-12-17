@@ -2,6 +2,7 @@ import {decodeKtx2} from './ktx-decode.mjs';
 import {sceneShaders} from './shaders.mjs';
 import {poseScene} from './glb.mjs';
 import {bounds,framePose} from './math.mjs';
+import {projection} from './camera.mjs';
 
 import {drawBatches,packBatch} from './batches.mjs';
 import {lineBuffers,linePositions,readLinePNG} from './line-texture.mjs';
@@ -29,7 +30,7 @@ export async function createRenderer(canvas,{onError=()=>{}}={}){
   d.createRenderPipelineAsync({label:'Subpixel antialiased strand preview',layout:'auto',primitive:{topology:'triangle-list'},vertex:{module:w,entryPoint:'hairVertex'},fragment:{module:w,entryPoint:'hairPixel',targets:[{format:'rgba16float',blend:{color:add,alpha:add}},{format:'rgba16float',blend:{color:rev,alpha:rev}}]},depthStencil:{...cfg,depthWriteEnabled:false,depthCompare:'less-equal'}}),
   d.createRenderPipelineAsync({label:'Preview canvas composite',layout:'auto',primitive:{topology:'triangle-list'},vertex:{module:w,entryPoint:'screenVertex'},fragment:{module:w,entryPoint:'screenPixel',targets:[{format}]}})
  ]);
- const un=d.createBuffer({size:64,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
+ const un=d.createBuffer({size:128,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
  const group0=[solid,hair,post].map(p=>d.createBindGroup({layout:p.getBindGroupLayout(0),entries:[{binding:0,resource:{buffer:un}}]}));
  function upload(a,use,name){if(a.byteLength>d.limits.maxBufferSize||((use&GPUBufferUsage.STORAGE)!==0&&a.byteLength>d.limits.maxStorageBufferBindingSize))throw Error('此 GPU 缓冲区上限不足，试试较小的模型。');
   const p=d.createBuffer({label:name,size:a.byteLength,usage:use|GPUBufferUsage.COPY_DST});d.queue.writeBuffer(p,0,a);return p;}
@@ -118,7 +119,7 @@ export async function createRenderer(canvas,{onError=()=>{}}={}){
     records.push({batch,topology,v,len:indices.length/2,scratch:positions,bind:original,original,bindTexture,hasUV});
    }
    let current=posed,simulation=null,replacement=null,generation=0,released=false;
-   let framedClip=-1,anchor=null;
+   let framedClip=-1,anchor=null,follow=false;
    const writeLines=p=>{
     for(const x of records)if(x.topology==='lines')
      d.queue.writeBuffer(x.v,0,linePositions(x.batch,p,x.scratch));
@@ -144,9 +145,13 @@ export async function createRenderer(canvas,{onError=()=>{}}={}){
    }
    return {model,bounds:b,records,textureStats:{decodedTextures,ktxTextures,textureFallback,totalLines,uvLines,texturedLines},
     get hasReplacement(){return replacement!==null;},replaceLines,restoreLines,
+    setFollow:enabled=>{
+     follow=!!enabled;
+     if(anchor)framePose(b,current,anchor,follow);
+    },
     setPose:(clip,time)=>{
      current=poseScene(model,clip,time,current);
-     anchor=framePose(b,current,clip===framedClip?anchor:null);
+     anchor=framePose(b,current,clip===framedClip?anchor:null,follow);
      framedClip=clip;
      for(const x of records)if(x.topology==='triangles')
       d.queue.writeBuffer(x.v,0,packBatch(x.batch,current,model.materials,false,x.scratch).vertices);
@@ -178,7 +183,7 @@ export async function createRenderer(canvas,{onError=()=>{}}={}){
   rt={size,body,hair:hr,reveal,depth,compose};return rt;
  }
  function pixels(){
-  const rect=canvas.getBoundingClientRect(),ratio=Math.min(1.60,Math.max(1,window.devicePixelRatio||1));
+  const rect=canvas.getBoundingClientRect(),ratio=Math.min(1.60,Math.max(1,window.devicePixelRatio||1),2560/rect.width,1600/rect.height);
   const w=Math.min(2560,Math.max(2,Math.round(rect.width*ratio))),h=Math.min(1600,Math.max(2,Math.round(rect.height*ratio)));
   if(w!==canvas.width||h!==canvas.height){canvas.width=w;canvas.height=h;}
   return ratio;
@@ -189,7 +194,19 @@ export async function createRenderer(canvas,{onError=()=>{}}={}){
   const {center,radius}=asset.bounds,aspect=w0/h0,zoom=Math.max(.1,aim(state.zoom,1));
   const yr=radius*(aspect>=1?1.11:1.11/aspect)/zoom;
   const hairW=Math.max(.06,Math.min(3,aim(state.width,.73)))*scalePx;
-  d.queue.writeBuffer(un,0,new Float32Array([aim(state.angle),aim(state.tilt,.11),yr,aspect,...center,1,w0,h0,hairW,aim(state.light,1),state.showHair?1:0,+asset.hasReplacement,0,0]));
+  const cam=state.camera?projection(state.camera,aspect):null;
+  const a=aim(state.angle),t=aim(state.tilt,.11),ca=Math.cos(a),sa=Math.sin(a),ct=Math.cos(t),st=Math.sin(t);
+  const right=cam?.right??[ca,0,sa],up=cam?.up??[sa*st,ct,-ca*st],back=cam?.back??[-sa*ct,st,ca*ct];
+  const focus=cam?.position??center;
+  const depth=cam?back.reduce((sum,n,i)=>sum+n*(focus[i]-center[i]),0):0;
+  // Keep hair shading tied to model depth rather than non-linear device Z.
+  const unit=cam?cam.halfY*(cam.perspective?Math.max(cam.near,Math.abs(depth)):1):yr;
+  d.queue.writeBuffer(un,0,new Float32Array([
+   a,t,unit,aspect, ...focus,depth, w0,h0,hairW,aim(state.light,1),
+   +state.showHair,+asset.hasReplacement,+!!cam,+!!cam?.perspective,
+   ...right,cam?.halfX??yr*aspect, ...up,cam?.halfY??yr, ...back,cam?.depthFactor??1,
+   ...(cam?.shift??[0,0]),cam?.near??0,cam?.far??1
+  ]));
   const cmd=d.createCommandEncoder();
   const att=(view,clr)=>({view,loadOp:'clear',storeOp:'store',clearValue:clr});
   const depthAttach={view:f.depth.view,depthClearValue:1,depthLoadOp:'clear',depthStoreOp:'store'};

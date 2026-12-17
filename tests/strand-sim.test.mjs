@@ -103,16 +103,16 @@ test('all three influence sets contribute to the current skin pose',()=>{
  assert.throws(()=>parseGLB(makeFixture({weightSets:[...weightSets.slice(0,2),{joint:3,weight:.5}]})),/索引/);
 });
 
-test('each clip starts framed, keeps small root motion and follows large offsets without changing scale',()=>{
+test('opt-in tracking keeps small root motion and follows large offsets without changing scale',()=>{
  const b=bounds(visual),radius=b.radius;
  const moved=offset=>[line(p0.map((v,i)=>i%3===0?v+offset:v),[0,1,1,2,2,3])];
  const anchor=framePose(b,moved(-5));
  assert.ok(Math.abs(b.center[0]-(.79-5))<1e-5);
- framePose(b,moved(-4.99),anchor);
+ framePose(b,moved(-4.99),anchor,true);
  assert.deepEqual(b.center,anchor);
- framePose(b,moved(3),anchor);
+ framePose(b,moved(3),anchor,true);
  assert.ok(Math.abs(b.center[0]-3.79)<.2);
  assert.equal(b.radius,radius);
- framePose(b,visual,anchor);
+ framePose(b,visual,anchor,true);
  assert.ok(Math.abs(b.center[0]-.79)<.2);
 });

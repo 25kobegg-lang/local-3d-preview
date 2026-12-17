@@ -309,6 +309,24 @@ function sample(r,t){
  }
  return path==='rotation'?slerp(a,b,u):a.map((x,i)=>x+(b[i]-x)*u);
 }
+// Most hair vertices have four or fewer influences and no normals. Keep the
+// hot loop limited to positions; extra weight sets retain the general path.
+function skinPositions({pos,joints,weights},palette,out){
+ for(let i=0,j=0;i<pos.length;i+=3,j+=4){
+  const x=pos[i],y=pos[i+1],z=pos[i+2];
+  let X=0,Y=0,Z=0,sum=0;
+  for(let k=j;k<j+4;k++){
+   const weight=weights[k];if(weight===0)continue;
+   const m=palette[joints[k]];
+   X+=(m[0]*x+m[4]*y+m[8]*z+m[12])*weight;
+   Y+=(m[1]*x+m[5]*y+m[9]*z+m[13])*weight;
+   Z+=(m[2]*x+m[6]*y+m[10]*z+m[14])*weight;
+   sum+=weight;
+  }
+  if(sum<1e-9){out[i]=x;out[i+1]=y;out[i+2]=z;continue;}
+  out[i]=X/sum;out[i+1]=Y/sum;out[i+2]=Z/sum;
+ }
+}
 // Playback can recycle an earlier posed copy; never write into the imported geometry.
 export function poseScene(model,clip=-1,t=0,reuse=null){
  const alt=new Map(),c=model.clips[clip];
@@ -325,6 +343,10 @@ export function poseScene(model,clip=-1,t=0,reuse=null){
   const buffer=(source,target)=>target&&target!==source&&target.length===source.length?target:new Float32Array(source.length);
   const p=buffer(o.pos,old?.pos),nv=o.normal?buffer(o.normal,old?.normal):null;
   const single=o.skin===undefined,influences=single?1:4*(1+(o.extra?.length??0));
+  if(!single&&!nv&&!o.extra?.length){
+   skinPositions(o,jMat[o.skin],p);
+   return {...o,pos:p,normal:nv};
+  }
   for(let k=0;k<p.length;k+=3){
    const x=o.pos[k],y=o.pos[k+1],z=o.pos[k+2],nx=o.normal?.[k]??0,ny=o.normal?.[k+1]??0,nz=o.normal?.[k+2]??0,j0=k/3*4;
    let X=0,Y=0,Z=0,V=0,W=0,U=0,sum=0;

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
+import {checkCamera} from './check-camera.mjs';
 import {makeFixture,checker} from '../tests/fixture.mjs';
 
 // Count pixels from the actual rendered canvas, not just enabled UI controls.
@@ -11,14 +12,17 @@ async function countInk(data){
  const ctx=new OffscreenCanvas(image.width,image.height).getContext('2d');
  ctx.drawImage(image,0,0);image.close();
  const pixels=ctx.getImageData(0,0,ctx.canvas.width,ctx.canvas.height).data;
- let magenta=0,green=0,red=0,left=0,right=0,row=0;
+ let magenta=0,green=0,red=0,left=0,right=0,row=0,greenRow=0,bottom=-1;
  for(let i=0;i<pixels.length;i+=4){
   const r=pixels[i],g=pixels[i+1],b=pixels[i+2];
   if(r>150&&b>150&&g<80){magenta++;left+=(i/4)%ctx.canvas.width;row+=Math.floor((i/4)/ctx.canvas.width);}
-  if(g>170&&r<70&&b<70){green++;right+=(i/4)%ctx.canvas.width;}
+  if(g>170&&r<70&&b<70){green++;right+=(i/4)%ctx.canvas.width;greenRow+=Math.floor((i/4)/ctx.canvas.width);}
   if(r>165&&g<70&&b<70)red++;
+  // The lower checker edge belongs to the immobile base joint.
+  if(g>95&&Math.abs((i/4)%ctx.canvas.width-ctx.canvas.width*.36)<8&&i/4<.94*ctx.canvas.width*ctx.canvas.height)
+   bottom=Math.floor((i/4)/ctx.canvas.width);
  }
- return {magenta,green,red,left:left/(magenta||1),right:right/(green||1),row:row/(magenta||1)};
+ return {magenta,green,red,bottom,left:left/(magenta||1),right:right/(green||1),row:row/(magenta||1),tipRow:greenRow/(green||1)};
 }
 
 export async function checkDynamics({ask,js,wait,file,rootNode,temp,shot}){
@@ -35,7 +39,7 @@ export async function checkDynamics({ask,js,wait,file,rootNode,temp,shot}){
   throw Error(message+': '+await js("document.querySelector('#error').textContent"));
  };
  const click=id=>js("document.getElementById('"+id+"').click()");
- const set=(id,value,event='input')=>js("(()=>{const e=document.getElementById('"+id+"');e.value='"+value+"';e.dispatchEvent(new Event('"+event+"'))})()");
+ const set=(id,value,event='input')=>js("(()=>{const e=document.getElementById('"+id+"');e.value='"+value+"';e.dispatchEvent(new Event('"+event+"',{bubbles:true}))})()");
  const frame=()=>js('new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))');
  const ink=async()=>{
   await frame();
@@ -64,6 +68,13 @@ export async function checkDynamics({ask,js,wait,file,rootNode,temp,shot}){
  await set('time',1);
  const lift=await ink();
  assert.ok(lift.magenta>20&&lift.green>20&&lift.row<base.row-20,'textured lift');
+ assert.ok(base.bottom>0&&lift.bottom===base.bottom,'a moving arm must not move the camera: '+base.bottom+' to '+lift.bottom);
+ assert.ok(await js("!document.querySelector('#follow').checked&&document.querySelector('#loop').checked"));
+ await click('follow');const tracked=await ink();
+ assert.ok(tracked.bottom>base.bottom+10,'explicit tracking keeps a changing pose in view');
+ await click('follow');
+ assert.equal((await ink()).bottom,base.bottom);
+ const camera=await checkCamera({ask,js,set,click,frame,ink,shot,base});
  await set('clip',1,'change');
  assert.equal(await time(),0);
  assert.equal(await js("document.querySelector('#time').max"),'1');
@@ -75,7 +86,11 @@ export async function checkDynamics({ask,js,wait,file,rootNode,temp,shot}){
  await until("+document.querySelector('#sim-info').dataset.tip>.07",'gravity displacement');
  const gravity=await tip(),bent=await ink();
  assert.ok(bent.magenta>20&&bent.green>20&&bent.row>glide.row+1,'gravity bends the textured strand');
- await set('time',.96);await click('play');
+ await click('loop');await set('time',.96);await click('play');
+ await until("document.querySelector('#play').getAttribute('aria-pressed')==='false'",'play once stops at final key');
+ assert.equal(await time(),1);assert.equal((await ink()).bottom,base.bottom);
+ await click('play');await until("+document.querySelector('#time').value<.8",'replay from the beginning');
+ await click('loop');await set('time',.96);await click('play');
  await until("+document.querySelector('#time').value<.8",'playback should wrap');
  const moving=await ink();
  assert.ok(moving.magenta>20&&moving.green>20,'texture visible during playback and gravity');
@@ -83,6 +98,7 @@ export async function checkDynamics({ask,js,wait,file,rootNode,temp,shot}){
  const paused=await time();await wait(90);assert.equal(await time(),paused);
  await click('play');await set('clip',0,'change');
  await until("+document.querySelector('#time').value>.02",'clip changed during playback');
+ await until("document.querySelector('#fps').textContent.includes('fps')",'frame rate during playback');
  await set('time',.625);
  assert.equal(await js("document.querySelector('#play').getAttribute('aria-pressed')"),'false');
  assert.equal(await time(),.625);
@@ -134,8 +150,40 @@ export async function checkDynamics({ask,js,wait,file,rootNode,temp,shot}){
  await ask('Emulation.setTouchEmulationEnabled',{enabled:false});
  await ask('Emulation.clearDeviceMetricsOverride');
  await click('remove');
+ const motionName='synthetic-motion.glb',motionPath=path.join(temp,motionName);
+ await fs.writeFile(motionPath,makeFixture({animatedStrand:true,motion:true}));
+ await ask('DOM.setFileInputFiles',{nodeId:file,files:[motionPath]});
+ await until("document.querySelector('#source-name').textContent==='synthetic-motion.glb'",'motion GLB import');
+ await click('front');await set('width',2);await set('sim-gravity',0);
+ const readBend=async name=>{
+  await set('clip',2,'change');await set('time',0);
+  await click('play');
+  await until("+document.querySelector('#time').value>=.33",'play actual translation');
+  const rendered=await ink(),metric=await state();
+  assert.ok(rendered.magenta>20&&rendered.green>20,'single texture must remain visible');
+  await shot(name);
+  await click('play');await frame();
+  return {delta:rendered.tipRow-rendered.row,motion:+metric.motion||0,tip:+metric.tip,
+   brushes:+metric.brushes||0,rootError:+metric.rootError||0,segmentError:+metric.segmentError||0};
+ };
+ const noMotion=await readBend('Fiberbench_Synthetic_NoInertia.png');
+ await click('sim-enable');await set('sim-inertia',100);
+ const withMotion=await readBend('Fiberbench_Synthetic_Inertia.png');
+ assert.equal(withMotion.brushes,0,'animation-only test must not use brush pointer input');
+ assert.ok(withMotion.motion>.05&&withMotion.tip>.02,JSON.stringify(withMotion));
+ assert.ok(withMotion.delta-noMotion.delta>8,JSON.stringify({noMotion,withMotion}));
+ assert.equal(withMotion.rootError,0);
+ assert.ok(withMotion.segmentError<1e-6);
+ await set('time',.49);const scrubbed=await ink(),scrubState=await state();
+ assert.equal(+scrubState.motion,0);
+ assert.ok(Math.abs((scrubbed.tipRow-scrubbed.row)-noMotion.delta)<2,'seek clears inertial history, not UV');
+ await set('sim-inertia',0);
+ const mutedMotion=await readBend(null);
+ assert.equal(mutedMotion.motion,0);
+ assert.ok(Math.abs(mutedMotion.delta-noMotion.delta)<2);
+ await click('remove');
  assert.ok(await js("document.querySelector('#timeline').hidden&&document.querySelector('#clip').options.length===0&&document.querySelector('#hair-restore').disabled&&document.querySelector('#sim-enable').disabled&&!document.querySelector('#sim-enable').checked"));
- return {base,lift,glide,gravity,bent,moving,replaced,restored,rootError:+pose.rootError,
+ return {camera,passiveMotion:{noMotion,withMotion,mutedMotion},base,lift,glide,gravity,bent,moving,replaced,restored,rootError:+pose.rootError,
   segmentError:+pose.segmentError,brush:{muted,strong,regular,emulatedTouch:finger},
-  distinctClips:true,playPause:true,scrub:true,loop:true,invalidMapRetained:true,unload:true};
+  distinctClips:true,playPause:true,scrub:true,loop:true,playOnce:true,followBottom:tracked.bottom,invalidMapRetained:true,unload:true};
 }

@@ -28,9 +28,10 @@ export function bounds(items){
  const span=high.map((x,i)=>x-low[i]);return {center:high.map((x,i)=>(x+low[i])*.5),span,radius:Math.max(.00001,Math.hypot(...span)*.5)};
 }
 
-// Camera-only framing. Follow root motion outside a small dead zone without
-// modifying the pose, zoom, or scale. Re-seeking a time gives the same framing.
-export function framePose(view,posed,anchor=null){
+// An animated limb or a strand can move the bounding box without moving the
+// body. Keep the first frame's centre by default; only track on explicit opt-in.
+export function framePose(view,posed,anchor=null,follow=false){
+ if(anchor&&!follow){view.center=anchor;return anchor;}
  let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity,z0=Infinity,z1=-Infinity;
  for(const {pos} of posed){
   const stride=3*Math.max(1,Math.floor(pos.length/(3*4096)));

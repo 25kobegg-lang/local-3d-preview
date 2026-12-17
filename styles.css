@@ -102,10 +102,54 @@ select:focus-visible {
   height: 100dvh;
   min-height: 100dvh;
   display: grid;
-  grid-template-columns: 208px minmax(0, 1fr) 304px;
-  gap: 14px;
+  --grip: 14px;
+  grid-template-columns: var(--rail, 208px) var(--grip) minmax(0, 1fr) var(--grip) var(--inspector, 304px);
+  gap: 0;
   padding: 14px;
   overflow: hidden;
+}
+
+.panel-grip {
+  position: relative;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  height: 100%;
+  align-self: stretch;
+}
+.panel-grip::before {
+  content: "";
+  position: absolute;
+  top: 45%;
+  left: 50%;
+  transform: translateX(-50%);
+  width: 3px;
+  height: 10%;
+  min-height: 28px;
+  border-radius: 99px;
+  background: var(--border-strong);
+  transition: background-color .12s;
+}
+.panel-grip:hover::before, .panel-grip:focus-visible::before, .panel-grip.dragging::before {
+  background: var(--violet-hi);
+}
+.panel-grip:focus-visible { outline: 1px solid var(--violet-border); border-radius: 8px; }
+.frame-area {
+  width: 100%; height: 100%;
+  display: flex; align-items: center; justify-content: center;
+  container-type: size;
+  background-color: var(--bg-shell);
+}
+.frame-area:has(#view[hidden]) { display: none; }
+.frame-area canvas#view { min-width: 0; min-height: 0; flex: none; }
+.frame-area canvas#view.camera-fixed:not(.sim-brush) { cursor: default; }
+.frame-area canvas#view.camera-crop {
+  width: min(100cqw, calc(100cqh * var(--cam-ratio)));
+  height: min(100cqh, calc(100cqw / var(--cam-ratio)));
+}
+.vp-btn:disabled { opacity: .4; cursor: default; }
+@media (max-width: 880px) {
+  .panel-grip, #reset-layout { display: none; }
 }
 
 /* 1. Left Narrow Tool & Asset Rail */
@@ -609,6 +653,8 @@ canvas#view:focus-visible {
 
 /* Bottom Horizontal Animation Bar */
 .timeline-bar {
+  container-type: inline-size;
+  flex-wrap: wrap;
   flex: 0 0 auto;
   display: flex;
   align-items: center;
@@ -620,6 +666,20 @@ canvas#view:focus-visible {
   box-shadow: var(--shadow-card);
 }
 
+.timeline-options {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+  white-space: nowrap;
+  color: var(--ink-mid);
+}
+.timeline-options label { display: flex; gap: 6px; align-items: center; cursor: pointer; }
+.timeline-options input { margin: 0; accent-color: var(--violet); cursor: pointer; }
+.timeline-options label:has(:disabled) { opacity: .5; cursor: default; }
+@container (max-width: 540px) {
+  .timeline-bar .timeline-track { flex: 1 1 calc(100% - 108px); }
+  .timeline-bar .clip-box { flex: 1 1 150px; }
+}
 .play-circle {
   height: 36px;
   padding: 0 14px 0 12px;
@@ -750,6 +810,44 @@ canvas#view:focus-visible {
   flex-direction: column;
   gap: 14px;
 }
+
+.camera-card { display: block; }
+.camera-card summary {
+  display: flex; gap: 8px; align-items: center;
+  cursor: pointer; user-select: none; list-style: none;
+}
+.camera-card summary::-webkit-details-marker { display: none; }
+.camera-card summary::before {
+  content: ""; border: solid var(--violet-hi); border-width: 0 1.5px 1.5px 0;
+  width: 6px; height: 6px; transform: rotate(-45deg);
+}
+.camera-card[open] summary::before { transform: rotate(45deg); }
+.camera-card .card-tag { margin-left: auto; }
+.camera-card .card-tag.active { color: var(--violet-hi); border-color: var(--violet-border); }
+.camera-set, #cam-editor, #cam-transform { display: grid; gap: 10px; min-width: 0; }
+.camera-set { margin-top: 14px; }
+.camera-card fieldset { margin: 0; padding: 0; border: 0; }
+.camera-card label, .camera-axis-title { color: var(--ink-mid); font-size: 11.5px; min-width: 0; }
+.camera-pair, .camera-axis, .cam-presets { display: grid; gap: 7px; min-width: 0; }
+.camera-pair { grid-template-columns: repeat(2,minmax(0,1fr)); }
+.cam-presets { grid-template-columns: minmax(0,1fr) auto auto; align-items: center; }
+.camera-axis { grid-template-columns: repeat(3,minmax(0,1fr)); }
+.camera-axis-title { grid-column: 1/-1; }
+.camera-card input, .camera-card select {
+  display: block; width: 100%; min-width: 0; height: 32px; margin-top: 4px;
+  padding: 4px 6px; border: 1px solid var(--border-strong); border-radius: 7px;
+  font-size: 12px; color: var(--ink); background: var(--bg-well);
+}
+.camera-card input { font-variant-numeric: tabular-nums; }
+.camera-card input:disabled { opacity: .45; }
+.camera-card select { cursor: pointer; }
+.cam-presets select { margin: 0; }
+#cam-error { color: var(--warn); }
+.camera-axis label { color: var(--violet-hi); }
+.camera-axis label:nth-child(2) { color: #f79baf; }
+.camera-axis label:nth-child(3) { color: #89d6bc; }
+.camera-axis label:nth-child(4) { color: #9bbefa; }
+@media (max-width: 880px) { .camera-card input { font-size: 16px; } }
 
 .overview-card {
   flex: 0 0 auto;
@@ -1088,8 +1186,8 @@ canvas#view:focus-visible {
 /* Tablet Breakpoint */
 @media (max-width: 1120px) {
   .studio {
-    grid-template-columns: 186px minmax(0, 1fr) 276px;
-    gap: 10px;
+    --grip: 10px;
+    grid-template-columns: var(--rail, 186px) var(--grip) minmax(0, 1fr) var(--grip) var(--inspector, 276px);
     padding: 10px;
   }
 }
@@ -1158,7 +1256,7 @@ canvas#view:focus-visible {
     border-radius: 16px;
   }
 
-  canvas#view {
+  .viewport-card .frame-area {
     height: 310px;
     flex: 0 0 310px;
   }

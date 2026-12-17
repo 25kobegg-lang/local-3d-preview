@@ -61,6 +61,8 @@ test('launchers allocate distinct loopback ports and reject non-local Host, writ
     assert.equal(await status(url, {method:'POST'}), 405);
     assert.equal(await status(url + 'sample.glb'), 404);
     assert.equal(await status(url + 'server.mjs'), 404);
+    assert.equal(await status(url + 'tools/'), 404);
+    assert.equal(await status(url + 'tools/offline-exporter/export.py'), 404);
   }
 });
 
