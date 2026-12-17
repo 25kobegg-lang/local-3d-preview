@@ -5,6 +5,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkDynamics } from './check-dynamics.mjs';
 import { sample } from '../tests/ktx-fixtures.mjs';
 import { makeFixture, checker, asciiFBX, asciiOBJ, asciiSTL } from '../tests/fixture.mjs';
 
@@ -35,16 +36,17 @@ try {
  assert.ok(t);
  ws=new WebSocket(t.webSocketDebuggerUrl);
  await new Promise((yes,no)=>{ws.addEventListener('open',yes,{once:true});ws.addEventListener('error',no,{once:true});});
- let num=0;const promises=new Map(),requests=[],blocked=[],exceptions=[];
+ let num=0;const promises=new Map(),requests=[],blocked=[],exceptions=[],pickers=[];
  ws.addEventListener('message',e=>{
   const r=JSON.parse(e.data);
   if(r.id){const p=promises.get(r.id);promises.delete(r.id);if(p)r.error?p.reject(Error(r.error.message)):p.resolve(r.result);}
   if(r.method==='Network.requestWillBeSent')requests.push({id:r.params.requestId,url:r.params.request.url});
   if(r.method==='Network.loadingFailed')blocked.push({id:r.params.requestId,why:r.params.blockedReason,err:r.params.errorText});
+  if(r.method==='Page.fileChooserOpened')pickers.push(r.params.mode);
   if(r.method==='Runtime.exceptionThrown')exceptions.push(r.params.exceptionDetails.text);
  });
  const ask=(method,params={})=>new Promise((resolve,reject)=>{const id=++num;promises.set(id,{resolve,reject});ws.send(JSON.stringify({id,method,params}));});
- const js=async expression=>{const x=await ask('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true});if(x.exceptionDetails)throw Error(x.exceptionDetails.text);return x.result.value;};
+ const js=async (expression,userGesture=false)=>{const x=await ask('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true,userGesture});if(x.exceptionDetails)throw Error(x.exceptionDetails.text);return x.result.value;};
  await ask('Runtime.enable');await ask('Network.enable');await ask('Page.enable');await ask('DOM.enable');
  for(let i=0;i<60;i++){try{page=await fetch(origin+'/');if(page.ok)break;}catch{}await wait(50);}
  assert.ok(page?.ok);
@@ -59,6 +61,10 @@ try {
  if(ready?.error)throw Error('Browser preview: '+ready.error);
  assert.equal(ready.source,'尚未加载');
  assert.ok(await js("document.querySelector('#view').hidden&&!document.querySelector('#empty').hidden"));
+ await ask('Page.setInterceptFileChooserDialog',{enabled:true});
+ for(const trigger of ['empty','drop','browse'])await js("document.getElementById('"+trigger+"').click()",true);
+ await wait(100);
+ assert.deepEqual(pickers,['selectMultiple','selectMultiple','selectMultiple']);
  await js("document.querySelector('#demo').click()");
  await wait(360);
  assert.match(await js("document.querySelector('#source-name').textContent"),/SABLE/);
@@ -72,7 +78,54 @@ try {
   return data;
  };
  await shot('Fiberbench_Synthetic_Workbench.png');
- let base=await shot(null,true);
+ const frame=()=>js("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))");
+ const input=(id,value,type='input')=>js("(()=>{const e=document.getElementById('"+id+"');e.value='"+value+"';e.dispatchEvent(new Event('"+type+"'))})()");
+ const click=id=>js("document.getElementById('"+id+"').click()",true);
+ const base=await shot(null,true);
+ await click('hair-replace');await wait(50);
+ assert.equal(pickers[3],'selectSingle');
+ await ask('Page.setInterceptFileChooserDialog',{enabled:false});
+ assert.deepEqual(await js("Array.from(document.querySelector('#clip').options,o=>o.textContent)"),['轻摆','起伏']);
+ await input('time',1);await frame();const sway=await shot(null,true);
+ await input('clip',1,'change');await input('time',1);await frame();const bob=await shot(null,true);
+ assert.ok(sway!==base&&sway!==bob&&bob!==base,'synthetic action poses');
+ await input('clip',0,'change');await frame();
+ // All width presets and the light slider must change the rendered image.
+ const presets=new Set();
+ for(let i=0;i<5;i++){
+  await js("document.querySelectorAll('[data-width]')["+i+"].click()");await frame();
+  presets.add(await shot(null,true));
+ }
+ assert.equal(presets.size,5);
+ await js("document.querySelectorAll('[data-width]')[2].click()");
+ await input('light',.35);await frame();
+ assert.ok(base!==await shot(null,true),'light slider');
+ await input('light',1);await frame();
+ const center=await js("(()=>{const r=document.querySelector('#view').getBoundingClientRect();return{x:r.left+r.width/2,y:r.top+r.height/2}})()");
+ const mouse=(type,dx=0)=>ask('Input.dispatchMouseEvent',{type,x:center.x+dx,y:center.y,button:'left',buttons:type==='mouseReleased'?0:1,clickCount:1});
+ await mouse('mousePressed');await mouse('mouseMoved',58);await mouse('mouseReleased',58);await frame();
+ const rotated=await shot(null,true);assert.ok(rotated!==base,'drag rotates');
+ await ask('Input.dispatchMouseEvent',{type:'mouseWheel',...center,deltaX:0,deltaY:-125});await frame();
+ assert.ok(rotated!==await shot(null,true),'wheel zooms');
+ await click('reset-view');await frame();
+ assert.ok(base===await shot(null,true),'reset restores initial camera');
+ await click('sim-enable');await frame();
+ assert.equal(await js("document.querySelector('#sim-info').dataset.chainCount"),'18700');
+ await shot('Fiberbench_Synthetic_Dynamics.png');
+ await ask('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:temp});
+ await click('shot');
+ const pngPath=path.join(temp,'fiberbench-preview.png');
+ let exported;
+ for(let k=0;k<80;k++){
+  try{exported=await fs.readFile(pngPath);if(exported.length>24)break;}catch{}
+  await wait(50);
+ }
+ assert.equal(exported?.readUInt32BE(0),0x89504e47);
+ const exportSize=[exported.readUInt32BE(16),exported.readUInt32BE(20)];
+ assert.deepEqual(exportSize,await js("Array.from(document.querySelectorAll('#view')).flatMap(v=>[v.width,v.height])"));
+ await click('sim-enable');await frame();
+ const controls={pickers,exportSize,presets:presets.size,light:true,drag:true,zoom:true,reset:true,demoActions:true};
+
  await js("(()=>{const el=document.querySelector('#width');el.value='1.63';el.dispatchEvent(new Event('input'));})()");await wait(150);
  const widthChanged=base!==(await shot(null,true));assert.ok(widthChanged);
  await js("document.querySelector('#left').click()");
@@ -98,6 +151,17 @@ try {
  const beforePlay=await shot(null,true);await js("document.querySelector('#play').click()");await wait(420);const active=await shot(null,true);
  const playChanged=beforePlay!==active;assert.ok(playChanged);await js("document.querySelector('#play').click()");
  await shot('Fiberbench_Imported_GLB_Animation.png');
+ assert.ok(await js("document.querySelector('#hair-replace').disabled"),'lines without UV must not accept a map');
+ const dynamics=await checkDynamics({ask,js,wait,file,rootNode,temp,shot});
+ // Dropping an in-memory model uses the same local import path as the picker.
+ const dropData=makeFixture().toString('base64');
+ await js("(()=>{const dt=new DataTransfer();dt.items.add(new File([Uint8Array.from(atob('"+dropData+"'),c=>c.charCodeAt(0))],'drag-swatch.glb'));for(const type of ['dragover','drop'])window.dispatchEvent(new DragEvent(type,{dataTransfer:dt,cancelable:true}));})()");
+ for(let k=0;k<80;k++){
+  if(await js("document.querySelector('#source-name').textContent==='drag-swatch.glb'"))break;
+  await wait(35);
+ }
+ assert.equal(await js("document.querySelector('#source-name').textContent"),'drag-swatch.glb');
+ controls.drop=true;
  const glb=makeFixture({bufferUri:'parts.bin'}),size=glb.readUint32LE(12);
  const ktx='basis-etc1s.glb';
  const comparisons=new Set();
@@ -133,7 +197,10 @@ try {
    assert.match(await js("document.querySelector('#notices').textContent"),/图像格式不支持/);
    assert.ok(!comparisons.has(await shot(null,true)));
   }
-  if(primary==='triangle.obj')assert.equal(got.tex,'1');
+  if(primary==='triangle.obj'){
+   assert.equal(got.tex,'1');
+   assert.ok(await js("document.querySelector('#sim-enable').disabled&&document.querySelector('#timeline').hidden&&document.querySelector('#hair-replace').disabled"));
+  }
   if(primary==='hair.glb')assert.equal(got.lines,'4,098');
  }
  const appRequests=requests.map(a=>a.url);
@@ -153,9 +220,8 @@ try {
  await wait(250);await ask('Emulation.setDeviceMetricsOverride',{width:390,height:850,deviceScaleFactor:1,mobile:true});await wait(170);
  const narrow=await js("({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth})");assert.equal(narrow.width,narrow.scroll);
  await shot('Fiberbench_Responsive_390.png');
- const report={adapter,verifiedFiles:cases.map(g=>g[0][0]),widthChanged,leftChanged,orbitChanged,skinChanged,playChanged,stats,localRequests:appRequests.filter(u=>u.startsWith(origin+'/')).map(u=>u.slice(origin.length)),ktx2CanvasDiffersFromNoTexture:comparisons.size>0,externalAppRequestCount:0,externalImageBlocked:true,cspBlocked,persistence,narrow,exceptions};
+ const report={adapter,dynamics,controls,verifiedFiles:cases.map(g=>g[0][0]),widthChanged,leftChanged,orbitChanged,skinChanged,playChanged,stats,localRequests:appRequests.filter(u=>u.startsWith(origin+'/')).map(u=>u.slice(origin.length)),ktx2CanvasDiffersFromNoTexture:comparisons.size>0,externalAppRequestCount:0,externalImageBlocked:true,cspBlocked,persistence,narrow,exceptions};
  assert.deepEqual(exceptions,[]);
  await fs.writeFile(path.join(artifacts,'Fiberbench_Browser_QA.json'),JSON.stringify(report,null,2)+'\n');
  console.log(JSON.stringify(report,null,2));await ask('Browser.close').catch(()=>{});
 }finally{ws?.close();browser.kill();server.kill();}
-

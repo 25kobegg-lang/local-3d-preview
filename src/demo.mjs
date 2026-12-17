@@ -1,4 +1,3 @@
-import {I} from './math.mjs';
 const fract=x=>x-Math.floor(x), mix=(a,b,t)=>a+(b-a)*t;
 function seeded(initial){let k=initial>>>0;return()=>{k=(1664525*k+1013904223)>>>0;return k/4294967296;};}
 const mat=(factor,rough=.6,metal=0)=>({factor,rough,metal,image:-1,sampler:{},unlit:false,alpha:'OPAQUE',cut:.5});
@@ -20,7 +19,7 @@ function spindle(profile,segments,material){
 }
 export function synthetic(){
  // This laboratory swatch is entirely procedural. No character, files or maps are embedded.
- const rnd=seeded(34719),N=18700,pos=new Float32Array(N*12),rgb=new Float32Array(N*12),idx=new Uint32Array(N*6);
+ const rnd=seeded(34719),N=18700,uv=new Float32Array(N*8),pos=new Float32Array(N*12),rgb=new Float32Array(N*12),idx=new Uint32Array(N*6);
  for(let i=0;i<N;i++){
   const v=rnd(),theta=Math.PI*2*rnd(),z=rnd(),h=1.24*v-.35;
   const r=.565*Math.pow(Math.max(.0001,1.-(v*1.34-.17)**2),.58);
@@ -33,17 +32,24 @@ export function synthetic(){
    const gap=taper*f*(.57+.47*Math.cos(theta*3)*v),vv=radius+gap;
    pos.set([Math.cos(A)*vv-.054*f*v,h+taper*f*lean+Math.sin(5*theta+v*15)*.020*f,Math.sin(A)*vv+.10*f*v],i*12+j*3);
    const bright=.61+.29*z+f*.23;rgb.set([baseColor[0]*bright,baseColor[1]*bright,baseColor[2]*bright],i*12+j*3);
+   uv.set([theta/(2*Math.PI),1-v],i*8+j*2);
    if(j<3)idx.set([i*4+j,i*4+j+1],i*6+j*2);
   }
  }
- return {nodes:[{matrix:I(),children:[]}],parents:new Int32Array([-1]),order:[0],images:[],skins:[],clips:[],warnings:[],
+ const track=(name,path,values)=>({name,duration:4,tracks:[{
+  nid:0,path,inter:'LINEAR',dims:values[0].length,time:new Float32Array([0,1,2,3,4]),value:new Float32Array(values.flat())
+ }]});
+ const clips=[
+  track('轻摆','rotation',[0,.13,0,-.13,0].map(a=>[0,0,Math.sin(a),Math.cos(a)])),
+  track('起伏','translation',[0,.12,0,-.12,0].map(y=>[0,y,0]))
+ ];
+ return {nodes:[{t:[0,0,0],r:[0,0,0,1],s:[1,1,1],children:[]}],parents:new Int32Array([-1]),order:[0],images:[],skins:[],clips,warnings:[],
   materials:[mat([.096,.117,.132,1],.48,.24),mat([.510,.208,.075,1],.39,.32),mat([.29,.088,.038,1],.63),mat([1,.96,.85,1],.88)],
   primitives:[
     spindle([[-.94,.02],[-.94,.62],[-.90,.70],[-.85,.72],[-.75,.72],[-.70,.69],[-.66,.59],[-.46,.55],[-.37,.51],[-.34,.02]],96,0),
     spindle([[-.72,.687],[-.712,.713],[-.684,.719],[-.661,.672],[-.65,.662]],96,1),
     spindle([[-.44,.45],[-.35,.51],[-.27,.56],[-.11,.57],[.08,.54],[.28,.46],[.49,.34],[.69,.18],[.81,.005]],76,2),
-    {node:0,topology:'lines',pos,color:rgb,colorComponents:3,indices:idx,material:3}
+    {node:0,topology:'lines',pos,uv,color:rgb,colorComponents:3,indices:idx,material:3}
   ]
  };
 }
-

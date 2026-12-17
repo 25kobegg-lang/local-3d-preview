@@ -1,0 +1,5 @@
+# Keep the inline diagnostics script byte-for-byte stable on all checkouts.
+diagnostics.html text eol=lf
+*.command text eol=lf
+# The batch launcher also needs CRLF in a source ZIP, not just a Git checkout.
+*.cmd -text whitespace=cr-at-eol

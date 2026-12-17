@@ -1268,3 +1268,58 @@ canvas#view:focus-visible {
 
 .inspect-link { width:max-content; color:var(--violet-hi); font-size:12px; padding:0 8px; }
 #inspect-asset { text-decoration:none; }
+
+/* The clip picker and solver are usable independently as well as together. */
+.clip-box {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  gap: 8px;
+  flex-basis: clamp(154px, 18vw, 232px);
+}
+.clip-box select { min-width: 0; text-overflow: ellipsis; }
+.clip-box label { color: var(--ink-mid); font-size: 12px; white-space: nowrap; }
+#view { touch-action: none; }
+#view.sim-brush { cursor: crosshair; }
+.inspector > .card { flex-shrink: 0; }
+.dynamics { gap: 11px; }
+.dynamics .card-title label { cursor: pointer; }
+.dynamics .v-slider:disabled,
+.switch-input:disabled { cursor: default; opacity: .45; }
+.line-map { display: grid; gap: 10px; }
+.line-actions { display: grid; grid-template-columns: 1.3fr 1fr; gap: 6px; }
+.tool-button {
+  display: inline-flex;
+  justify-content: center;
+  align-items: center;
+  gap: 5px;
+  flex: none;
+  min-height: 32px;
+  padding: 6px 10px;
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  color: var(--ink-mid);
+  background: var(--bg-well);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 120ms, border-color 120ms, background 120ms;
+}
+.tool-button:disabled { color: var(--ink-mute); cursor: default; }
+.tool-button:not(:disabled):hover {
+  color: var(--ink);
+  border-color: var(--violet-border);
+}
+.tool-button[aria-pressed="true"] {
+  border-color: var(--violet-border);
+  background: var(--violet-deep);
+  color: #fff;
+}
+.groom-tools { display: flex; align-items: center; gap: 10px; }
+#brush-tip { color: var(--ink-dim); font-size: 11px; line-height: 1.55; }
+#sim-info[data-enabled="true"] { color: var(--violet-hi); }
+@media (max-width: 880px) {
+  .clip-box { flex-basis: 100%; }
+  .tool-button { min-height: 38px; }
+  .dynamics { gap: 14px; }
+}

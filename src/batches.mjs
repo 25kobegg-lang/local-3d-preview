@@ -4,7 +4,8 @@ export function drawBatches(posed){
  const batches=[],current=new Map();
  for(let i=0;i<posed.length;i++){
   const p=posed[i],mesh=p.topology==='triangles';
-  const key=mesh?p.material:-1;
+  // Textured lines share a sampler only when they use the same material.
+  const key=mesh?p.material:p.uv?-(p.material+2):-1;
   let batch=current.get(key);
   const floats=mesh?p.pos.length*4:p.indices.length*7;
   if(!batch||batch.floats+floats>4_000_000||batch.count+p.indices.length>2_000_000){
@@ -19,8 +20,8 @@ const clamp=x=>Math.min(1,Math.max(0,x));
 function channel(o,i,j){
  return o.color&&j<o.colorComponents?clamp(o.color[i*o.colorComponents+j]):1;
 }
-export function packBatch(batch,posed,materials,withIndices=true){
- const vertices=new Float32Array(batch.floats);
+export function packBatch(batch,posed,materials,withIndices=true,target=null){
+ const vertices=target&&target.length===batch.floats?target:new Float32Array(batch.floats);
  const indices=withIndices&&batch.topology==='triangles'?new Uint32Array(batch.count):null;
  let v=0,ix=0;
  for(const id of batch.ids){

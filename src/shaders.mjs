@@ -9,6 +9,9 @@ struct Material { color:vec4f, misc:vec4f, options:vec4f };
 @group(1) @binding(4) var bodyTex:texture_2d<f32>;
 @group(1) @binding(5) var hairColor:texture_2d<f32>;
 @group(1) @binding(6) var transparency:texture_2d<f32>;
+@group(1) @binding(7) var<storage, read> FiberAttributes:array<f32>;
+@group(1) @binding(8) var<storage, read> FiberIndices:array<u32>;
+@group(1) @binding(9) var<uniform> LineMode:vec4f;
 fn clip(p:vec3f)->vec3f {
  let xyz=p-C.focus.xyz;
  let co=cos(C.basis.x);let si=sin(C.basis.x);
@@ -52,17 +55,32 @@ struct LineDraw{
  @location(3) pigment:vec4f
 };
 @vertex fn hairVertex(@builtin(vertex_index) v:u32,@builtin(instance_index) edge:u32)->LineDraw{
- let i=edge*14u;
- let a=vec3f(Fibers[i],Fibers[i+1u],Fibers[i+2u]);let b=vec3f(Fibers[i+3u],Fibers[i+4u],Fibers[i+5u]);
- let c0=vec4f(Fibers[i+6u],Fibers[i+7u],Fibers[i+8u],Fibers[i+9u]);let c1=vec4f(Fibers[i+10u],Fibers[i+11u],Fibers[i+12u],Fibers[i+13u]);
+ let ia=FiberIndices[edge*2u]; let ib=FiberIndices[edge*2u+1u];
+ let i=ia*3u; let j=ib*3u;
+ let a=vec3f(Fibers[i],Fibers[i+1u],Fibers[i+2u]);
+ let b=vec3f(Fibers[j],Fibers[j+1u],Fibers[j+2u]);
  let p=clip(a);let q=clip(b);
  let pixels=.5*C.screen.xy;let xy=(q.xy-p.xy)*pixels;
  let lengthPx=max(length(xy),.0001);let ux=xy/lengthPx;
  let uy=vec2f(-ux.y,ux.x);
  let endpoints=array<vec2f,6>(vec2f(0.,-1.),vec2f(1.,-1.),vec2f(0.,1.),vec2f(0.,1.),vec2f(1.,-1.),vec2f(1.,1.));
  let pt=endpoints[v];let margin=.65+C.screen.z*.5;
+ // Fetch the endpoint before interpolation: adjacent vertices may occupy
+ // unrelated texels on an atlas. The UV stays fixed as the point moves.
+ let k=6u*select(ia,ib,pt.x>.5);
+ var pigment=vec4f(FiberAttributes[k],FiberAttributes[k+1u],FiberAttributes[k+2u],FiberAttributes[k+3u]);
+ if(LineMode.x>.5){
+  let uv=vec2f(FiberAttributes[k+4u],FiberAttributes[k+5u]);
+  let tx=textureSampleLevel(MaterialImage,MaterialSampler,uv,0.);
+  if(C.flags.y>.5){pigment=vec4f(tx.rgb,1.);}
+  else{
+   pigment*=tx;
+   if(LineMode.y<.5){pigment.a=1.;}
+   if(LineMode.y>1.5){pigment.a=select(0.,1.,pigment.a>=LineMode.z);}
+  }
+ }
  let screenOffset=uy*pt.y*margin+ux*.57*(2.*pt.x-1.);
- return LineDraw(vec4f(mix(p,q,pt.x)+vec3f(screenOffset/pixels,0.),1.),vec2f(pt.y*margin,pt.x*(lengthPx+1.14)-.57),lengthPx,normalize(b-a+vec3f(.00000001)),mix(c0,c1,pt.x));
+ return LineDraw(vec4f(mix(p,q,pt.x)+vec3f(screenOffset/pixels,0.),1.),vec2f(pt.y*margin,pt.x*(lengthPx+1.14)-.57),lengthPx,normalize(b-a+vec3f(.00000001)),pigment);
 }
 struct HairOut{@location(0) weighted:vec4f,@location(1) coverage:vec4f};
 @fragment fn hairPixel(o:LineDraw)->HairOut{
@@ -98,5 +116,3 @@ fn srgb(x:vec3f)->vec3f{
  return vec4f(clamp(srgb(composite),vec3f(0.),vec3f(1.)),1.);
 }
 `;
-
-

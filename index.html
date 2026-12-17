@@ -72,7 +72,7 @@
       <div class="env-card">
         <div class="env-top">
           <span class="safe-badge"><i aria-hidden="true"></i>LOCAL ONLY</span>
-          <span class="env-ver">v0.3</span>
+          <span class="env-ver">v0.4</span>
         </div>
         <div class="env-row">
           <span class="env-k">图形引擎</span>
@@ -102,12 +102,12 @@
         <span id="view-state" class="view-mode">初始视角</span>
       </div>
     </header>
-    <div id="startup" class="notice-box">正在启动工作台。如果双击了 index.html，请在解压目录运行 node server.mjs，再到浏览器打开 http://127.0.0.1:8765/ 。</div>
+    <div id="startup" class="notice-box">正在启动工作台。请勿双击 index.html；请使用解压目录中的 Start-Fiberbench.cmd（Windows）或 Start-Fiberbench.command（macOS），根据终端提示在本机浏览器打开。</div>
     <div id="error" class="error-box" role="alert" hidden></div>
     <a id="inspect-error" class="inspect-link" href="./diagnostics.html" target="_blank" rel="noopener noreferrer" hidden>运行 GLB 本机结构检查</a>
 
     <section class="viewport-card" aria-label="3D 主视窗">
-      <canvas hidden id="view" tabindex="0" aria-label="三维模型画布，拖动旋转，滚轮缩放"></canvas>
+      <canvas hidden id="view" tabindex="0" aria-label="三维模型画布，拖动旋转，滚轮缩放；开启仿真后按住 Shift 拖动梳毛"></canvas>
       <div class="viewport-atmosphere" aria-hidden="true"></div>
 
       <!-- Floating Grouped Icon Toolbar (Camera & Orbit) -->
@@ -194,7 +194,7 @@
       </div>
 
       <div class="clip-box">
-        <label for="clip" class="visually-hidden">动作片段</label>
+        <label for="clip" id="clip-label">动作</label>
         <select id="clip"></select>
         <span class="caret" aria-hidden="true"></span>
       </div>
@@ -238,10 +238,46 @@
         <input id="hair-toggle" class="switch-input" type="checkbox" checked>
       </label>
 
-      <p class="card-hint">线宽仅用于当前实时视图，不会改写原文件。</p>
+      <div class="line-map">
+        <div class="line-actions">
+          <button type="button" class="tool-button" id="hair-replace" disabled>替换毛发贴图</button>
+          <button type="button" class="tool-button" id="hair-restore" disabled>恢复原图</button>
+          <input id="hair-png" type="file" accept="image/png,.png" hidden aria-label="选择一张本地毛发 PNG">
+        </div>
+        <p id="hair-map-info" class="card-hint" role="status">单张 PNG · 仅预览，不改写文件</p>
+      </div>
     </section>
 
-    <!-- Card 2: Asset Overview & Primary Violet Export -->
+    <section class="card dynamics" aria-labelledby="sim-title">
+      <div class="card-head">
+        <h2 id="sim-title" class="card-title"><label for="sim-enable">毛发仿真</label></h2>
+        <input id="sim-enable" class="switch-input" type="checkbox" aria-describedby="sim-info" disabled>
+      </div>
+      <p class="card-hint" id="sim-info" role="status">请先打开含线段的模型</p>
+      <div class="field">
+        <label class="field-head" for="sim-gravity">
+          <span>重力</span><output id="sim-gravity-value">0.85</output>
+        </label>
+        <input id="sim-gravity" class="v-slider" type="range" min="0" max="2" step="0.05" value="0.85" disabled>
+      </div>
+      <div class="field">
+        <label class="field-head" for="sim-strength">
+          <span>梳毛力度</span><output id="sim-strength-value">100%</output>
+        </label>
+        <input id="sim-strength" class="v-slider" type="range" min="0" max="200" step="5" value="100" disabled>
+      </div>
+      <div class="groom-tools">
+        <button type="button" id="sim-brush" class="tool-button" aria-pressed="false" disabled>
+          <svg viewBox="0 0 20 20" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+            <path d="M3 17 17 3M7 13l-4-4m6.5 1.5-4-4M12 8 8 4m6.5 1.5-4-4"/>
+          </svg>
+          梳毛
+        </button>
+        <span id="brush-tip">点击切换，或按住 Shift 拖动</span>
+      </div>
+    </section>
+
+    <!-- Asset Overview & Primary Violet Export -->
     <section class="card overview-card">
       <div class="card-head">
         <h2 class="card-title">资产概览</h2>
@@ -253,6 +289,7 @@
         <div class="spec-row"><dt>标准线段</dt><dd id="line-count">—</dd></div>
         <div class="spec-row"><dt>底色贴图</dt><dd id="tex-count">—</dd></div>
         <div class="spec-row"><dt>蒙皮骨架</dt><dd id="skin-count">—</dd></div>
+        <div class="spec-row"><dt>可选动作</dt><dd id="action-count">—</dd></div>
       </dl>
 
       <div id="notices" class="notice-box" hidden></div>

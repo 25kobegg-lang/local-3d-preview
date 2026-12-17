@@ -1,9 +1,9 @@
 import {deflateSync} from 'node:zlib';
 function crc(bytes){let c=0xffffffff;for(const b of bytes){c^=b;for(let i=0;i<8;i++)c=(c>>>1)^(0xedb88320&-(c&1));}return (c^0xffffffff)>>>0;}
 function chunk(name,bytes){let head=Buffer.alloc(8),tail=Buffer.alloc(4),key=Buffer.from(name);head.writeUInt32BE(bytes.length);key.copy(head,4);tail.writeUInt32BE(crc(Buffer.concat([key,bytes])));return Buffer.concat([head,bytes,tail]);}
-export function checker(){
+export function checker(a=[244,171,61,255],b=[67,184,176,255]){
  const hd=Buffer.alloc(13);hd.writeUInt32BE(4,0);hd.writeUInt32BE(4,4);hd[8]=8;hd[9]=6;
- let raw=[];for(let j=0;j<4;j++){raw.push(0);for(let i=0;i<4;i++)raw.push(...((i+j)%2?[244,171,61,255]:[67,184,176,255]));}
+ let raw=[];for(let j=0;j<4;j++){raw.push(0);for(let i=0;i<4;i++)raw.push(...((i+j)%2?a:b));}
  return Buffer.concat([Buffer.from([137,80,78,71,13,10,26,10]),chunk('IHDR',hd),chunk('IDAT',deflateSync(Buffer.from(raw))),chunk('IEND',Buffer.alloc(0))]);
 }
 export function makeFixture(opt={}){
@@ -32,6 +32,35 @@ export function makeFixture(opt={}){
   animations:[{name:'Synthetic lift',samplers:[{input:tm,output:a1,interpolation:'LINEAR'}],channels:[{sampler:0,target:{node:1,path:'translation'}}]}],
   materials:[{pbrMetallicRoughness:{baseColorTexture:{index:0},roughnessFactor:.55,metallicFactor:0},doubleSided:true},{pbrMetallicRoughness:{baseColorFactor:[1,.94,.67,1],metallicFactor:0}}],
   images:[{bufferView:view(checker()),mimeType:'image/png'}],textures:[{source:0}],accessors,bufferViews:views,buffers:[{byteLength:end}]};
+ // A four-point UV strand in front of the checker. Each test action moves the
+ // whole strand with a different joint transform and a different duration.
+ if(opt.animatedStrand){
+  const hair=doc.meshes[0].primitives[1];
+  hair.indices=get(new Uint8Array([0,1,1,2,2,3]),'SCALAR',6,5121);
+  hair.attributes={
+   POSITION:f([-.64,.075,.16,-.42,.075,.16,-.2,.075,.16,0,.075,.16],'VEC3',4),
+   TEXCOORD_0:f([.125,.125,.125,.125,.375,.125,.375,.125],'VEC2',4),
+   JOINTS_0:get(new Uint8Array(Array.from({length:4},()=>[1,0,0,0]).flat()),'VEC4',4,5121),
+   WEIGHTS_0:w
+  };
+  doc.images.push({bufferView:view(checker([0,255,0,255],[255,0,255,255])),mimeType:'image/png'});
+  doc.textures.push({source:1});
+  doc.materials[1]={pbrMetallicRoughness:{baseColorTexture:{index:1}}};
+  doc.animations.push({name:'Synthetic glide',
+   samplers:[{input:f([0,.5,1],'SCALAR',3,5126,{min:[0],max:[1]}),output:f([0,0,0,.32,0,0,0,0,0],'VEC3',3)}],
+   channels:[{sampler:0,target:{node:1,path:'translation'}}]
+  });
+  doc.buffers[0].byteLength=end;
+ }
+ if(opt.weightSets){
+  const attrs=doc.meshes[0].primitives[0].attributes;
+  for(const [k,{joint,weight}] of opt.weightSets.entries()){
+   const repeat=value=>Array.from({length:4},()=>[value,0,0,0]).flat();
+   attrs['JOINTS_'+k]=get(new Uint8Array(repeat(joint)),'VEC4',4,5121);
+   attrs['WEIGHTS_'+k]=f(repeat(weight),'VEC4',4);
+  }
+  doc.buffers[0].byteLength=end;
+ }
  if(opt.texture){
   const v={bufferView:view(opt.texture),mimeType:opt.mime??'image/ktx2'};
   doc.buffers[0].byteLength=end;

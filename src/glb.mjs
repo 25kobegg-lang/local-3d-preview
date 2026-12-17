@@ -67,7 +67,7 @@ export function imageDimensions(b,mime){
   }
   E('无法读取内嵌 JPEG 尺寸。');
  }
- E('只支持嵌入 PNG 或 JPEG；不读取其他图像格式。');
+ E('无法按 PNG 或 JPEG 读取图像尺寸。');
 }
 function makeIndices(raw,mode,n){
  const ix=raw??Uint32Array.from({length:n},(_,i)=>i);
@@ -243,15 +243,22 @@ export function parseDocument({j,b},{hairAdapters={}}={}){
   const uv=a.TEXCOORD_0!==undefined?acc(a.TEXCOORD_0,'VEC2'):null;
   let color=null,cn=0;if(a.COLOR_0!==undefined){const g=slot(accDefs,a.COLOR_0,'顶点颜色');if(g.type!=='VEC3'&&g.type!=='VEC4')E('顶点颜色维度无效。');cn=TYPES[g.type];color=acc(a.COLOR_0,g.type);}
   for(const [v,c] of [[normal,3],[uv,2],[color,cn]])if(v&&v.length!==n*c)E('网格属性长度不一致。');
-  let joints=null,weights=null;
+  let joints=null,weights=null,extra=null;
   if(si!==undefined){
-   const s=slot(skins,si,'蒙皮');if(a.JOINTS_0===undefined||a.WEIGHTS_0===undefined)E('蒙皮网格缺少 JOINTS_0/WEIGHTS_0。');
-   joints=acc(a.JOINTS_0,'VEC4','uint');weights=acc(a.WEIGHTS_0,'VEC4');
-   if(joints.length!==n*4||weights.length!==n*4||joints.some(x=>x>=s.joints.length)||weights.some(x=>x<0))E('蒙皮关节索引或权重无效。');
-   if(a.JOINTS_1!==undefined||a.WEIGHTS_1!==undefined)warnings.add('每顶点只应用首组 4 个蒙皮权重。');
+   const skin=slot(skins,si,'蒙皮');
+   for(let group=0;group<3;group++){
+    const j=a['JOINTS_'+group],w=a['WEIGHTS_'+group];
+    if(group&&j===undefined&&w===undefined)continue;
+    if(j===undefined||w===undefined||(group===2&&!extra))E('蒙皮网格缺少配对且连续的 JOINTS_'+group+'/WEIGHTS_'+group+'。');
+    const ids=acc(j,'VEC4','uint'),values=acc(w,'VEC4');
+    if(ids.length!==n*4||values.length!==n*4||ids.some(x=>x>=skin.joints.length)||values.some(x=>x<0))E('蒙皮关节索引或权重无效。');
+    if(!group){joints=ids;weights=values;}
+    else (extra??=[]).push({joints:ids,weights:values});
+   }
+   if(a.JOINTS_3!==undefined||a.WEIGHTS_3!==undefined)warnings.add('每顶点只应用前 3 组（12 个）蒙皮权重。');
   }
   const material=o.material??defaultMat;slot(materials,material,'材质');
-  primitives.push({topology:mode,node:ni,skin:si,pos,normal,uv,color,colorComponents:cn,indices,material,joints,weights});
+  primitives.push({topology:mode,node:ni,skin:si,pos,normal,uv,color,colorComponents:cn,indices,material,joints,weights,extra});
  };
  for(const ni of active){const v=nodes[ni];if(v.mesh!==undefined)for(const o of list(slot(meshes,v.mesh,'网格').primitives,MAX_PARTS,'meshes['+v.mesh+'].primitives'))parsePrimitive(o,ni,v.skin);}
  const meta=j.extras?.fiberbenchHair;
@@ -302,7 +309,8 @@ function sample(r,t){
  }
  return path==='rotation'?slerp(a,b,u):a.map((x,i)=>x+(b[i]-x)*u);
 }
-export function poseScene(model,clip=-1,t=0){
+// Playback can recycle an earlier posed copy; never write into the imported geometry.
+export function poseScene(model,clip=-1,t=0,reuse=null){
  const alt=new Map(),c=model.clips[clip];
  if(c)for(const r of c.tracks){if(!alt.has(r.nid))alt.set(r.nid,{});alt.get(r.nid)[r.path]=sample(r,Math.min(Math.max(0,t),c.duration));}
  const worlds=[];
@@ -312,15 +320,19 @@ export function poseScene(model,clip=-1,t=0){
  }
  const jMat=model.skins.map(s=>s.joints.map((i,j)=>mul(worlds[i],s.ib[j])));
  const jNormal=jMat.map(a=>a.map(normalMatrix));
- return model.primitives.map(o=>{
-  const meshWorld=worlds[o.node],normalWorld=normalMatrix(meshWorld),p=new Float32Array(o.pos.length),nv=o.normal?new Float32Array(o.normal.length):null;
-  const single=o.skin===undefined;
+ return model.primitives.map((o,i)=>{
+  const meshWorld=worlds[o.node],normalWorld=normalMatrix(meshWorld),old=reuse?.[i];
+  const buffer=(source,target)=>target&&target!==source&&target.length===source.length?target:new Float32Array(source.length);
+  const p=buffer(o.pos,old?.pos),nv=o.normal?buffer(o.normal,old?.normal):null;
+  const single=o.skin===undefined,influences=single?1:4*(1+(o.extra?.length??0));
   for(let k=0;k<p.length;k+=3){
    const x=o.pos[k],y=o.pos[k+1],z=o.pos[k+2],nx=o.normal?.[k]??0,ny=o.normal?.[k+1]??0,nz=o.normal?.[k+2]??0,j0=k/3*4;
    let X=0,Y=0,Z=0,V=0,W=0,U=0,sum=0;
-   for(let j=0;j<(single?1:4);j++){
-    const w=single?1:o.weights[j0+j];if(w<=0)continue;
-    const m=single?meshWorld:jMat[o.skin][o.joints[j0+j]],n=single?normalWorld:jNormal[o.skin][o.joints[j0+j]];
+   for(let j=0;j<influences;j++){
+    const group=j<4?o:o.extra[(j>>2)-1],index=j0+(j&3);
+    const w=single?1:group.weights[index];if(w<=0)continue;
+    const joint=single?0:group.joints[index];
+    const m=single?meshWorld:jMat[o.skin][joint],n=single?normalWorld:jNormal[o.skin][joint];
     X+=(m[0]*x+m[4]*y+m[8]*z+m[12])*w;Y+=(m[1]*x+m[5]*y+m[9]*z+m[13])*w;Z+=(m[2]*x+m[6]*y+m[10]*z+m[14])*w;sum+=w;
     if(nv){V+=(n[0]*nx+n[3]*ny+n[6]*nz)*w;W+=(n[1]*nx+n[4]*ny+n[7]*nz)*w;U+=(n[2]*nx+n[5]*ny+n[8]*nz)*w;}
    }
@@ -331,4 +343,3 @@ export function poseScene(model,clip=-1,t=0){
   return {...o,pos:p,normal:nv};
  });
 }
-

@@ -28,3 +28,27 @@ export function bounds(items){
  const span=high.map((x,i)=>x-low[i]);return {center:high.map((x,i)=>(x+low[i])*.5),span,radius:Math.max(.00001,Math.hypot(...span)*.5)};
 }
 
+// Camera-only framing. Follow root motion outside a small dead zone without
+// modifying the pose, zoom, or scale. Re-seeking a time gives the same framing.
+export function framePose(view,posed,anchor=null){
+ let x0=Infinity,x1=-Infinity,y0=Infinity,y1=-Infinity,z0=Infinity,z1=-Infinity;
+ for(const {pos} of posed){
+  const stride=3*Math.max(1,Math.floor(pos.length/(3*4096)));
+  for(let i=0;i<pos.length;i+=stride){
+   const x=pos[i],y=pos[i+1],z=pos[i+2];
+   if(!Number.isFinite(x)||!Number.isFinite(y)||!Number.isFinite(z))continue;
+   x0=Math.min(x0,x);x1=Math.max(x1,x);
+   y0=Math.min(y0,y);y1=Math.max(y1,y);
+   z0=Math.min(z0,z);z1=Math.max(z1,z);
+  }
+ }
+ if(!Number.isFinite(x0))return anchor??view.center.slice();
+ const middle=[(x0+x1)*.5,(y0+y1)*.5,(z0+z1)*.5];
+ if(!anchor)anchor=middle;
+ const extent=Math.hypot(x1-x0,y1-y0,z1-z0)*.5;
+ const slack=Math.max(0,Math.min(.14*view.radius,1.06*view.radius-extent));
+ const dist=Math.hypot(middle[0]-anchor[0],middle[1]-anchor[1],middle[2]-anchor[2]);
+ const scale=dist>slack?(dist-slack)/dist:0;
+ view.center=anchor.map((value,i)=>value+(middle[i]-value)*scale);
+ return anchor;
+}

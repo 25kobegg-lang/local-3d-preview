@@ -1,9 +1,11 @@
 import {decodeKtx2} from './ktx-decode.mjs';
 import {sceneShaders} from './shaders.mjs';
 import {poseScene} from './glb.mjs';
-import {bounds} from './math.mjs';
+import {bounds,framePose} from './math.mjs';
 
 import {drawBatches,packBatch} from './batches.mjs';
+import {lineBuffers,linePositions,readLinePNG} from './line-texture.mjs';
+import {createStrandSimulation} from './strand-sim.mjs';
 const aim=(v,d=0)=>Number.isFinite(v)?v:d;
 export async function createRenderer(canvas,{onError=()=>{}}={}){
  if(!navigator.gpu)throw Error('此浏览器没有可用的 WebGPU。请在本机 Chrome 或 Edge 打开 localhost 页面。');
@@ -51,10 +53,14 @@ export async function createRenderer(canvas,{onError=()=>{}}={}){
   }catch(err){t?.destroy();throw err;}finally{im.close();}
  }
  const wrap=x=>x===33071?'clamp-to-edge':x===33648?'mirror-repeat':'repeat';
+ function imageSampler(s={}){
+  const nearest=x=>[9728,9984,9986].includes(x)?'nearest':'linear';
+  return d.createSampler({addressModeU:wrap(s.wrapS),addressModeV:wrap(s.wrapT),magFilter:nearest(s.magFilter),minFilter:nearest(s.minFilter)});
+ }
  function materialGroup(m,tx,manage){
   const u=upload(new Float32Array([...m.factor,m.rough,m.metal,m.alpha==='BLEND'?.5:m.cut,0,m.unlit?1:0,m.alpha==='OPAQUE'?0:1,0,0]),GPUBufferUsage.UNIFORM,'material settings');
-  manage.push(u);const nearest=(x)=>[9728,9984,9986].includes(x)?'nearest':'linear';
-  const s=d.createSampler({addressModeU:wrap(m.sampler.wrapS),addressModeV:wrap(m.sampler.wrapT),magFilter:nearest(m.sampler.magFilter),minFilter:nearest(m.sampler.minFilter)});
+  manage.push(u);
+  const s=imageSampler(m.sampler);
   return d.createBindGroup({layout:solid.getBindGroupLayout(1),entries:[{binding:0,resource:{buffer:u}},{binding:1,resource:s},{binding:2,resource:tx.createView()}]});
  }
  async function scene(model){
@@ -78,24 +84,87 @@ export async function createRenderer(canvas,{onError=()=>{}}={}){
     matBinds.set(id,materialGroup(m,tx,resources));
    }
    const posed=poseScene(model),b=bounds(posed),records=[];
+   const store=(a,usage,label)=>{
+    const buffer=upload(a,usage,label);
+    resources.push(buffer);
+    return buffer;
+   };
+   let texturedLines=0,uvLines=0,totalLines=0;
    for(const batch of drawBatches(posed)){
-    const {vertices,indices}=packBatch(batch,posed,model.materials);
-    const mesh=batch.topology==='triangles';
-    const v=upload(vertices,mesh?GPUBufferUsage.VERTEX:GPUBufferUsage.STORAGE,mesh?'mesh vertex data':'source line segments');
-    resources.push(v);
-    if(mesh){
-     const ix=upload(indices,GPUBufferUsage.INDEX,'mesh indices');
-     resources.push(ix);
-     records.push({batch,topology:batch.topology,v,ix,len:indices.length,bind:matBinds.get(batch.material)});
-    }else{
-     const bind=d.createBindGroup({layout:hair.getBindGroupLayout(1),entries:[{binding:3,resource:{buffer:v}}]});
-     records.push({batch,topology:batch.topology,v,bind,len:batch.count/2});
+    const {topology,material}=batch;
+    if(topology==='triangles'){
+     const {vertices,indices}=packBatch(batch,posed,model.materials);
+     const v=store(vertices,GPUBufferUsage.VERTEX,'mesh vertex data');
+     const ix=store(indices,GPUBufferUsage.INDEX,'mesh indices');
+     records.push({batch,topology,v,ix,len:indices.length,bind:matBinds.get(material),scratch:vertices});
+     continue;
     }
+    const m=model.materials[material];
+    const {positions,indices,attributes,hasUV}=lineBuffers(batch,posed,model.materials);
+    const v=store(positions,GPUBufferUsage.STORAGE,'line positions');
+    const attr=store(attributes,GPUBufferUsage.STORAGE,'line colors and UV');
+    const ix=store(indices,GPUBufferUsage.STORAGE,'line indices');
+    const mode=store(new Float32Array([+hasUV,m.alpha==='MASK'?2:m.alpha==='BLEND'?1:0,m.cut??.5,0]),GPUBufferUsage.UNIFORM,'line sampling');
+    const sampler=imageSampler(m.sampler);
+    const tx=hasUV?((await getImage(m.image))??(await getImage(m.fallbackImage))):null;
+    totalLines+=batch.count/2;
+    if(hasUV)uvLines+=batch.count/2;
+    if(tx)texturedLines+=batch.count/2;
+    const bindTexture=texture=>d.createBindGroup({layout:hair.getBindGroupLayout(1),entries:[
+     {binding:1,resource:sampler},{binding:2,resource:texture.createView()},{binding:3,resource:{buffer:v}},
+     {binding:7,resource:{buffer:attr}},{binding:8,resource:{buffer:ix}},{binding:9,resource:{buffer:mode}}
+    ]});
+    const original=bindTexture(tx??blank);
+    records.push({batch,topology,v,len:indices.length/2,scratch:positions,bind:original,original,bindTexture,hasUV});
    }
-   return {model,bounds:b,records,textureStats:{decodedTextures,ktxTextures,textureFallback},setPose:(clip,time)=>{
-    const fresh=poseScene(model,clip,time);
-    for(const x of records)d.queue.writeBuffer(x.v,0,packBatch(x.batch,fresh,model.materials,false).vertices);
-   },release:()=>{for(const a of resources)a.destroy();}};
+   let current=posed,simulation=null,replacement=null,generation=0,released=false;
+   let framedClip=-1,anchor=null;
+   const writeLines=p=>{
+    for(const x of records)if(x.topology==='lines')
+     d.queue.writeBuffer(x.v,0,linePositions(x.batch,p,x.scratch));
+   };
+   function restoreLines(){
+    generation++;
+    for(const x of records)if(x.hasUV)x.bind=x.original;
+    replacement?.destroy();replacement=null;
+   }
+   async function replaceLines(file){
+    if(!uvLines)throw Error('毛发线段没有 TEXCOORD_0，无法替换贴图。');
+    const request=++generation,src=await readLinePNG(file);
+    if(released||request!==generation)return;
+    const next=await bitmap(src);
+    if(released||request!==generation){next.destroy();return;}
+    // Keep the previous image and all bind groups valid until the new set is ready.
+    try{
+     const groups=records.filter(x=>x.hasUV).map(x=>[x,x.bindTexture(next)]);
+     for(const [x,bind] of groups)x.bind=bind;
+    }catch(err){next.destroy();throw err;}
+    replacement?.destroy();replacement=next;
+    return {width:src.width,height:src.height};
+   }
+   return {model,bounds:b,records,textureStats:{decodedTextures,ktxTextures,textureFallback,totalLines,uvLines,texturedLines},
+    get hasReplacement(){return replacement!==null;},replaceLines,restoreLines,
+    setPose:(clip,time)=>{
+     current=poseScene(model,clip,time,current);
+     anchor=framePose(b,current,clip===framedClip?anchor:null);
+     framedClip=clip;
+     for(const x of records)if(x.topology==='triangles')
+      d.queue.writeBuffer(x.v,0,packBatch(x.batch,current,model.materials,false,x.scratch).vertices);
+     if(!simulation)writeLines(current);
+    },
+    setSimulation:enabled=>{
+     if(!enabled){if(simulation){simulation=null;writeLines(current);}return {enabled:false,count:0};}
+     const s=createStrandSimulation(current);
+     simulation=s.count?s:null;
+     return {enabled:!!simulation,count:s.count,points:s.points,skipped:s.skipped,reason:s.reason};
+    },
+    stepSimulation:(dt,opts)=>{
+     if(!simulation)return null;
+     const {posed,...result}=simulation.step(current,dt,opts);writeLines(posed);
+     return result;
+    },
+    release:()=>{released=true;simulation=null;restoreLines();for(const a of resources)a.destroy();}
+   };
   }catch(e){for(const a of resources)a.destroy();throw e;}
  }
  let rt=null;
@@ -120,7 +189,7 @@ export async function createRenderer(canvas,{onError=()=>{}}={}){
   const {center,radius}=asset.bounds,aspect=w0/h0,zoom=Math.max(.1,aim(state.zoom,1));
   const yr=radius*(aspect>=1?1.11:1.11/aspect)/zoom;
   const hairW=Math.max(.06,Math.min(3,aim(state.width,.73)))*scalePx;
-  d.queue.writeBuffer(un,0,new Float32Array([aim(state.angle),aim(state.tilt,.11),yr,aspect,...center,1,w0,h0,hairW,aim(state.light,1),state.showHair?1:0,0,0,0]));
+  d.queue.writeBuffer(un,0,new Float32Array([aim(state.angle),aim(state.tilt,.11),yr,aspect,...center,1,w0,h0,hairW,aim(state.light,1),state.showHair?1:0,+asset.hasReplacement,0,0]));
   const cmd=d.createCommandEncoder();
   const att=(view,clr)=>({view,loadOp:'clear',storeOp:'store',clearValue:clr});
   const depthAttach={view:f.depth.view,depthClearValue:1,depthLoadOp:'clear',depthStoreOp:'store'};
@@ -145,4 +214,3 @@ export async function createRenderer(canvas,{onError=()=>{}}={}){
  }
  return {scene,draw,meta,clear,png:(asset,state)=>{draw(state,asset);return canvas.toDataURL('image/png');},wait:()=>d.queue.onSubmittedWorkDone()};
 }
-
