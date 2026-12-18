@@ -1,4 +1,4 @@
-import {projection} from './camera.mjs';
+import {projection,orbitView} from './camera.mjs';
 
 // Source LINES only. One damped angular bend per open chain, reconstructed on the current pose.
 // Original points and indices are never mutated. No collision, remesh or per-frame resource creation.
@@ -193,15 +193,12 @@ export function createStrandSimulation(posed,{maxPoints=250000}={}){
 // Convert interactive pointer movement to the current oblique view plane in model units.
 export function viewBrush({x,y,dx,dy,width,height,strength=1},state,bounds){
  if(!(width>0&&height>0))return null;
- const angle=state.angle||0,tilt=state.tilt||0,a=width/height;
- const camera=state.camera?projection(state.camera,a):null;
- const yr=camera?.halfY??bounds.radius*(a>=1?1.11:1.11/a)/Math.max(.1,state.zoom||1);
- const ca=Math.cos(angle),sa=Math.sin(angle),cp=Math.cos(tilt),sp=Math.sin(tilt);
- const right=camera?.right??[ca,0,sa],up=camera?.up??[sa*sp,cp,-ca*sp];
- const xx=(2*x/width-1)*yr*a+(camera?.shift[0]??0),yy=(1-2*y/height)*yr+(camera?.shift[1]??0);
+ const a=width/height,camera=state.camera?projection(state.camera,a):null;
+ const view=camera??orbitView(state,bounds,a),{right,up,halfX,halfY}=view;
+ const xx=(2*x/width-1)*halfX+(camera?.shift[0]??0),yy=(1-2*y/height)*halfY+(camera?.shift[1]??0);
  const m=Math.hypot(dx,dy);
  if(m<.2||!Number.isFinite(strength)||strength<=0)return null;
  const force=Math.min(.90,Math.min(.83,m/34)*clamp(strength,0,2)),forceX=dx/m*force,forceY=-dy/m*force;
- const origin=camera?.position??bounds.center.map((v,i)=>v+right[i]*xx+up[i]*yy);
- return {origin,right,up,camera,xx,yy,radius:yr*.32,force:right.map((v,i)=>v*forceX+up[i]*forceY)};
+ const origin=camera?.position??view.position.map((v,i)=>v+right[i]*xx+up[i]*yy);
+ return {origin,right,up,camera,xx,yy,radius:halfY*.32,force:right.map((v,i)=>v*forceX+up[i]*forceY)};
 }

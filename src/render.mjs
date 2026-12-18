@@ -2,32 +2,39 @@ import {decodeKtx2} from './ktx-decode.mjs';
 import {sceneShaders} from './shaders.mjs';
 import {poseScene} from './glb.mjs';
 import {bounds,framePose} from './math.mjs';
-import {projection} from './camera.mjs';
+import {projection,orbitView} from './camera.mjs';
 
 import {drawBatches,packBatch} from './batches.mjs';
 import {lineBuffers,linePositions,readLinePNG} from './line-texture.mjs';
 import {createStrandSimulation} from './strand-sim.mjs';
 const aim=(v,d=0)=>Number.isFinite(v)?v:d;
-export async function createRenderer(canvas,{onError=()=>{}}={}){
+export async function createRenderer(canvas,{onError=()=>{},editorCanvas=null}={}){
  if(!navigator.gpu)throw Error('此浏览器没有可用的 WebGPU。请在本机 Chrome 或 Edge 打开 localhost 页面。');
  const adapter=await navigator.gpu.requestAdapter({powerPreference:'high-performance'});
  if(!adapter)throw Error('浏览器未找到 WebGPU 适配器。请检查硬件加速或公司浏览器策略。');
  const d=await adapter.requestDevice(),info=adapter.info??{};
  const meta={api:'WebGPU',vendor:info.vendor??'',architecture:info.architecture??'',device:info.device??'',fallback:info.isFallbackAdapter??null};
- const ctx=canvas.getContext('webgpu');if(!ctx)throw Error('不能初始化 WebGPU 画布。');
  const format=navigator.gpu.getPreferredCanvasFormat();
- ctx.configure({device:d,format,alphaMode:'opaque',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC});
+ function context(c){
+  const ctx=c.getContext('webgpu');if(!ctx)throw Error('不能初始化 WebGPU 画布。');
+  ctx.configure({device:d,format,alphaMode:'opaque',usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.COPY_SRC});
+  return ctx;
+ }
+ const primary={canvas,ctx:context(canvas),rt:null,limits:[2560,1600,1.60]};
+ // Both views share the GPU, scene records, textures and pose/physics upload.
+ const surfaces=new Map();
+ function editorSurface(c){if(!surfaces.has(c))surfaces.set(c,{canvas:c,ctx:null,rt:null,limits:[1280,900,1.25]});return surfaces.get(c);}
  d.addEventListener('uncapturederror',e=>onError(e.error.message));
  d.lost.then(e=>onError('GPU 已断开：'+e.message+'。刷新后重试。'));
  const w=d.createShaderModule({label:'Fiberbench | local preview',code:sceneShaders});
  const log=await w.getCompilationInfo(),bad=log.messages.find(v=>v.type==='error');
  if(bad)throw Error('着色器验证失败：第 '+bad.lineNum+' 行 '+bad.message);
- const cfg={format:'depth24plus',depthCompare:'less',depthWriteEnabled:true};
+ const cfg={format:'depth32float',depthCompare:'greater',depthWriteEnabled:true};
  const vAt=[['float32x3',0],['float32x3',12],['float32x2',24],['float32x4',32]].map(([format,offset],shaderLocation)=>({format,offset,shaderLocation}));
  const add={operation:'add',srcFactor:'one',dstFactor:'one'},rev={operation:'add',srcFactor:'zero',dstFactor:'one-minus-src-alpha'};
  const [solid,hair,post]=await Promise.all([
   d.createRenderPipelineAsync({label:'Standard triangle mesh preview',layout:'auto',primitive:{topology:'triangle-list'},vertex:{module:w,entryPoint:'meshVertex',buffers:[{arrayStride:48,attributes:vAt}]},fragment:{module:w,entryPoint:'meshPixel',targets:[{format:'rgba16float'}]},depthStencil:cfg}),
-  d.createRenderPipelineAsync({label:'Subpixel antialiased strand preview',layout:'auto',primitive:{topology:'triangle-list'},vertex:{module:w,entryPoint:'hairVertex'},fragment:{module:w,entryPoint:'hairPixel',targets:[{format:'rgba16float',blend:{color:add,alpha:add}},{format:'rgba16float',blend:{color:rev,alpha:rev}}]},depthStencil:{...cfg,depthWriteEnabled:false,depthCompare:'less-equal'}}),
+  d.createRenderPipelineAsync({label:'Subpixel antialiased strand preview',layout:'auto',primitive:{topology:'triangle-list'},vertex:{module:w,entryPoint:'hairVertex'},fragment:{module:w,entryPoint:'hairPixel',targets:[{format:'rgba16float',blend:{color:add,alpha:add}},{format:'rgba16float',blend:{color:rev,alpha:rev}}]},depthStencil:{...cfg,depthWriteEnabled:false,depthCompare:'greater-equal'}}),
   d.createRenderPipelineAsync({label:'Preview canvas composite',layout:'auto',primitive:{topology:'triangle-list'},vertex:{module:w,entryPoint:'screenVertex'},fragment:{module:w,entryPoint:'screenPixel',targets:[{format}]}})
  ]);
  const un=d.createBuffer({size:128,usage:GPUBufferUsage.UNIFORM|GPUBufferUsage.COPY_DST});
@@ -118,14 +125,15 @@ export async function createRenderer(canvas,{onError=()=>{}}={}){
     const original=bindTexture(tx??blank);
     records.push({batch,topology,v,len:indices.length/2,scratch:positions,bind:original,original,bindTexture,hasUV});
    }
-   let current=posed,simulation=null,replacement=null,generation=0,released=false;
+   let current=posed,simulation=null,replacement=null,generation=0,revision=0,released=false;
    let framedClip=-1,anchor=null,follow=false;
    const writeLines=p=>{
+    revision++;
     for(const x of records)if(x.topology==='lines')
      d.queue.writeBuffer(x.v,0,linePositions(x.batch,p,x.scratch));
    };
    function restoreLines(){
-    generation++;
+    generation++;revision++;
     for(const x of records)if(x.hasUV)x.bind=x.original;
     replacement?.destroy();replacement=null;
    }
@@ -140,17 +148,17 @@ export async function createRenderer(canvas,{onError=()=>{}}={}){
      const groups=records.filter(x=>x.hasUV).map(x=>[x,x.bindTexture(next)]);
      for(const [x,bind] of groups)x.bind=bind;
     }catch(err){next.destroy();throw err;}
-    replacement?.destroy();replacement=next;
+    replacement?.destroy();replacement=next;revision++;
     return {width:src.width,height:src.height};
    }
    return {model,bounds:b,records,textureStats:{decodedTextures,ktxTextures,textureFallback,totalLines,uvLines,texturedLines},
-    get hasReplacement(){return replacement!==null;},replaceLines,restoreLines,
+    get revision(){return revision;},get hasReplacement(){return replacement!==null;},replaceLines,restoreLines,
     setFollow:enabled=>{
-     follow=!!enabled;
+     follow=!!enabled;revision++;
      if(anchor)framePose(b,current,anchor,follow);
     },
     setPose:(clip,time)=>{
-     current=poseScene(model,clip,time,current);
+     revision++;current=poseScene(model,clip,time,current);
      anchor=framePose(b,current,clip===framedClip?anchor:null,follow);
      framedClip=clip;
      for(const x of records)if(x.topology==='triangles')
@@ -172,44 +180,46 @@ export async function createRenderer(canvas,{onError=()=>{}}={}){
    };
   }catch(e){for(const a of resources)a.destroy();throw e;}
  }
- let rt=null;
- function targets(){
-  const size=[canvas.width,canvas.height];
-  if(rt&&rt.size[0]===size[0]&&rt.size[1]===size[1])return rt;
-  if(rt)for(const a of [rt.body,rt.hair,rt.reveal,rt.depth])a.texture.destroy();
-  const tex=(fmt)=>{const a=d.createTexture({size,format:fmt,usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});return {texture:a,view:a.createView()};};
-  const body=tex('rgba16float'),hr=tex('rgba16float'),reveal=tex('rgba16float'),depth=tex('depth24plus');
-  const compose=d.createBindGroup({layout:post.getBindGroupLayout(1),entries:[{binding:4,resource:body.view},{binding:5,resource:hr.view},{binding:6,resource:reveal.view}]});
-  rt={size,body,hair:hr,reveal,depth,compose};return rt;
+ function releaseTargets(surface){
+  const f=surface.rt;
+  if(f)for(const target of [f.body,f.hair,f.reveal,f.depth])target.texture.destroy();
+  surface.rt=null;
  }
- function pixels(){
-  const rect=canvas.getBoundingClientRect(),ratio=Math.min(1.60,Math.max(1,window.devicePixelRatio||1),2560/rect.width,1600/rect.height);
-  const w=Math.min(2560,Math.max(2,Math.round(rect.width*ratio))),h=Math.min(1600,Math.max(2,Math.round(rect.height*ratio)));
+ function targets(surface){
+  const size=[surface.canvas.width,surface.canvas.height],rt=surface.rt;
+  if(rt&&rt.size[0]===size[0]&&rt.size[1]===size[1])return rt;
+  releaseTargets(surface);
+  const tex=fmt=>{const a=d.createTexture({size,format:fmt,usage:GPUTextureUsage.RENDER_ATTACHMENT|GPUTextureUsage.TEXTURE_BINDING});return {texture:a,view:a.createView()};};
+  const body=tex('rgba16float'),hr=tex('rgba16float'),reveal=tex('rgba16float'),depth=tex('depth32float');
+  const compose=d.createBindGroup({layout:post.getBindGroupLayout(1),entries:[{binding:4,resource:body.view},{binding:5,resource:hr.view},{binding:6,resource:reveal.view}]});
+  return surface.rt={size,body,hair:hr,reveal,depth,compose};
+ }
+ function pixels({canvas,limits}){
+  const [maxW,maxH,maxRatio]=limits,rect=canvas.getBoundingClientRect();
+  const ratio=Math.min(maxRatio,Math.max(1,window.devicePixelRatio||1),maxW/rect.width,maxH/rect.height);
+  const w=Math.min(maxW,Math.max(2,Math.round(rect.width*ratio))),h=Math.min(maxH,Math.max(2,Math.round(rect.height*ratio)));
   if(w!==canvas.width||h!==canvas.height){canvas.width=w;canvas.height=h;}
   return ratio;
  }
- function draw(state,asset){
-  if(!asset)return;
-  const scalePx=pixels(), f=targets(), [w0,h0]=f.size;
-  const {center,radius}=asset.bounds,aspect=w0/h0,zoom=Math.max(.1,aim(state.zoom,1));
-  const yr=radius*(aspect>=1?1.11:1.11/aspect)/zoom;
-  const hairW=Math.max(.06,Math.min(3,aim(state.width,.73)))*scalePx;
+ function draw(state,asset,surface=primary,viewBounds=asset?.bounds){
+  if(!asset||!surface)return;
+  const ctx=surface.ctx??=context(surface.canvas);
+  const scalePx=pixels(surface), f=targets(surface), [w0,h0]=f.size;
+  const aspect=w0/h0,hairW=Math.max(.06,Math.min(3,aim(state.width,.73)))*scalePx;
   const cam=state.camera?projection(state.camera,aspect):null;
-  const a=aim(state.angle),t=aim(state.tilt,.11),ca=Math.cos(a),sa=Math.sin(a),ct=Math.cos(t),st=Math.sin(t);
-  const right=cam?.right??[ca,0,sa],up=cam?.up??[sa*st,ct,-ca*st],back=cam?.back??[-sa*ct,st,ca*ct];
-  const focus=cam?.position??center;
-  const depth=cam?back.reduce((sum,n,i)=>sum+n*(focus[i]-center[i]),0):0;
+  const {position,right,up,back,halfX,halfY}=cam??orbitView(state,viewBounds,aspect);
+  const depth=cam?back.reduce((sum,n,i)=>sum+n*(position[i]-asset.bounds.center[i]),0):0;
   // Keep hair shading tied to model depth rather than non-linear device Z.
-  const unit=cam?cam.halfY*(cam.perspective?Math.max(cam.near,Math.abs(depth)):1):yr;
+  const unit=halfY*(cam?.perspective?Math.max(cam.near,Math.abs(depth)):1);
   d.queue.writeBuffer(un,0,new Float32Array([
-   a,t,unit,aspect, ...focus,depth, w0,h0,hairW,aim(state.light,1),
+   aim(state.angle),aim(state.tilt),unit,aspect, ...position,depth, w0,h0,hairW,aim(state.light,1),
    +state.showHair,+asset.hasReplacement,+!!cam,+!!cam?.perspective,
-   ...right,cam?.halfX??yr*aspect, ...up,cam?.halfY??yr, ...back,cam?.depthFactor??1,
+   ...right,halfX, ...up,halfY, ...back,cam?.depthFactor??1,
    ...(cam?.shift??[0,0]),cam?.near??0,cam?.far??1
   ]));
   const cmd=d.createCommandEncoder();
   const att=(view,clr)=>({view,loadOp:'clear',storeOp:'store',clearValue:clr});
-  const depthAttach={view:f.depth.view,depthClearValue:1,depthLoadOp:'clear',depthStoreOp:'store'};
+  const depthAttach={view:f.depth.view,depthClearValue:0,depthLoadOp:'clear',depthStoreOp:'store'};
   const p0=cmd.beginRenderPass({label:'Opaque model',colorAttachments:[att(f.body.view,[0,0,0,0])],depthStencilAttachment:depthAttach});
   p0.setPipeline(solid);p0.setBindGroup(0,group0[0]);
   for(const item of asset.records){
@@ -225,9 +235,15 @@ export async function createRenderer(canvas,{onError=()=>{}}={}){
   q.setPipeline(post);q.setBindGroup(0,group0[2]);q.setBindGroup(1,f.compose);q.draw(3);q.end();
   d.queue.submit([cmd.finish()]);
  }
- function clear(){
-  if(rt)for(const target of [rt.body,rt.hair,rt.reveal,rt.depth])target.texture.destroy();
-  rt=null;canvas.width=2;canvas.height=2;
+ function clearEditor(c=editorCanvas){
+  const editor=surfaces.get(c);if(!editor)return;surfaces.delete(c);
+  releaseTargets(editor);editor.ctx?.unconfigure();editor.ctx=null;
+  editor.canvas.width=editor.canvas.height=2;
  }
- return {scene,draw,meta,clear,png:(asset,state)=>{draw(state,asset);return canvas.toDataURL('image/png');},wait:()=>d.queue.onSubmittedWorkDone()};
+ function clear(){
+  releaseTargets(primary);canvas.width=canvas.height=2;for(const c of [...surfaces.keys()])clearEditor(c);
+ }
+ return {scene,draw,meta,clear,clearEditor,drawEditor:(state,asset,b,c=editorCanvas)=>draw(state,asset,editorSurface(c),b),
+  png:(asset,state,c=canvas)=>{const surface=c===canvas?primary:editorSurface(c);draw(state,asset,surface);return c.toDataURL('image/png');},wait:()=>d.queue.onSubmittedWorkDone()};
+
 }

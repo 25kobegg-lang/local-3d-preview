@@ -3,9 +3,11 @@ import {importLocal} from './import.mjs';
 import {synthetic} from './demo.mjs';
 import {createMotionTimeline,viewBrush} from './strand-sim.mjs';
 import {installCameraPanel,installPanelGrips} from './view-controls.mjs';
+import {initialOrbit} from './camera.mjs';
+import {installViewports} from './camera-stage.mjs';
 
 const find=id=>document.getElementById(id),canvas=find('view');
-const state={angle:.31,tilt:.12,zoom:1,width:.78,light:1,showHair:true};
+const state={angle:.31,tilt:.12,zoom:1,pan:[0,0,0],width:.78,light:1,showHair:true};
 let loadedName='尚未加载',renderer,asset=null,activeModel=null,handle=0,spinning=false,playing=false,clip=0,time=0,scheduled=false,lastMs=0,drag=null;
 const errors=find('error'),notices=find('notices'),simToggle=find('sim-enable'),gravityInput=find('sim-gravity'),simInfo=find('sim-info');
 const followInput=find('follow'),loopInput=find('loop'),scrub=find('time'),timeText=find('time-value');
@@ -22,7 +24,8 @@ function sampleFps(ms){
 const strengthInput=find('sim-strength'),inertiaInput=find('sim-inertia'),brushButton=find('sim-brush'),pngInput=find('hair-png');
 const motionInfo=find('sim-motion');
 const mapInfo=find('hair-map-info'),replaceMap=find('hair-replace'),restoreMap=find('hair-restore');
-let simState=null,simMoving=false,simForce=false,brush=null,grooming=false,loading=false;
+const panButton=find('pan-view');
+let simState=null,simMoving=false,simForce=false,brush=null,grooming=false,panning=false,loading=false;
 let motionTimeline=createMotionTimeline(null,0),resetMotion=false,motionSeen=false,motionAge=0;
 function resetMotionPose(refreshClip=false){
  resetMotion=true;motionSeen=false;motionAge=0;brush=null;
@@ -41,16 +44,29 @@ function motionStatus(){
   '正在播放 · 检查发梢摆动…';
  if(motionInfo.textContent!==hint)motionInfo.textContent=hint;
 }
+function updatePointerMode(){
+ brushButton.setAttribute('aria-pressed',String(grooming));
+ panButton.setAttribute('aria-pressed',String(panning));
+ panButton.disabled=!asset||!!viewports?.named();
+ find('brush-tip').textContent=grooming?'在毛发上拖动，再点梳毛恢复旋转':'点击梳毛才启用 · 圆圈为作用范围';
+ canvas.classList.toggle('sim-brush',grooming);
+ canvas.classList.toggle('pan-mode',panning);viewports?.pointerUpdate();
+ document.querySelector('.vp-hint').textContent=viewports?.named()?(grooming?'拖动梳理 · 相机已锁定':'相机已锁定 · 可在副视窗移动'):
+  grooming?'拖动梳理 · 滚轮推进／拉远':panning?'拖动平移 · 滚轮推进／拉远':'拖动旋转 · 滚轮推进／拉远 · Shift＋中键平移';
+}
 function setBrushMode(on){
  grooming=!!(on&&simState);
- brushButton.setAttribute('aria-pressed',String(grooming));
- find('brush-tip').textContent=grooming?'在毛发上拖动，再点梳毛恢复旋转':'点击切换，或按住 Shift 拖动';
- canvas.classList.toggle('sim-brush',grooming);
- document.querySelector('.vp-hint').textContent=state.camera?(grooming?'拖动梳理 · 相机已锁定':'相机已锁定 · 退出后可旋转'):
-  grooming?'拖动梳理 · 滚轮缩放':'拖动旋转 · 滚轮缩放';
+ if(grooming)panning=false;
+ updatePointerMode();
 }
+function setPanMode(on){
+ panning=!!(on&&asset&&!viewports?.named());
+ if(panning)grooming=false;
+ updatePointerMode();
+}
+panButton.onclick=()=>setPanMode(!panning);
 function hideSimulation(){
- simState=null;simMoving=simForce=false;brush=drag=null;setBrushMode(false);
+ simState=null;simMoving=simForce=false;brush=drag=null;canvas.classList.remove('pan-drag');setBrushMode(false);
  simToggle.checked=false;gravityInput.disabled=strengthInput.disabled=brushButton.disabled=true;
  const lines=asset?.textureStats.totalLines;
  simToggle.disabled=loading||!lines;
@@ -169,7 +185,7 @@ function status(busy=false){
 function clear(){
  handle++;spinning=playing=pendingPose=false;
  asset?.release();asset=null;activeModel=null;lastMs=0;time=0;hideSimulation();
- cameraPanel.reset();find('spin').setAttribute('aria-pressed','false');renderer?.clear();
+ cameraPanel.reset();viewports.reset();setPanMode(false);find('object-meshes').replaceChildren();state.pan=[0,0,0];find('spin').setAttribute('aria-pressed','false');renderer?.clear();
  loadedName='尚未加载';drag=null;clip=0;find('clip').replaceChildren();
  notices.textContent='';sayView('初始视角');status();
  for(const id of ['tri-count','line-count','tex-count','skin-count','action-count'])find(id).textContent='—';
@@ -182,9 +198,10 @@ async function show(model,label,id){
  const built=await renderer.scene(model);
  if(id!==handle){built.release();return;}
  asset?.release();asset=built;activeModel=model;hideSimulation();time=0;clip=0;playing=false;spinning=false;lastMs=0;
- cameraPanel.reset();state.angle=.26;state.tilt=.12;state.zoom=1;
+ cameraPanel.reset();viewports.reset();setPanMode(false);state.angle=.26;state.tilt=.12;state.zoom=1;state.pan=[0,0,0];
  find('spin').setAttribute('aria-pressed','false');sayView('初始视角');
  loadedName=label;
+ const nodes=[...new Set(model.primitives.map(p=>p.node))];const meshes=find('object-meshes');meshes.replaceChildren(...nodes.slice(0,80).map(i=>{const row=document.createElement('div');row.textContent='◇ '+(model.nodes[i]?.name||('模型物体 '+(i+1)));return row;}));if(nodes.length>80)meshes.append('另有 '+(nodes.length-80)+' 个物体');
  let tri=0,line=0;
  for(const p of model.primitives){if(p.topology==='triangles')tri+=p.indices.length/3;else line+=p.indices.length/2;}
  find('tri-count').textContent=total(tri);find('line-count').textContent=total(line);
@@ -218,7 +235,7 @@ function tick(ms){
  scheduled=false;
  if(!renderer||!asset)return;
  const delta=lastMs?Math.max(0,(ms-lastMs)/1000):0,dt=Math.min(.08,delta);lastMs=ms;
- if(spinning)state.angle+=dt*.41;
+ if(spinning)viewports.current().s.angle+=dt*.41;
  const c=activeModel?.clips[clip];
  try{
   const advance=playing&&c?.duration>0,previous=time;
@@ -246,7 +263,7 @@ function tick(ms){
    resetMotion=simForce=false;simMoving=!!result?.active||!!live;
    if(result)simulationMetrics(result,advance,dt);
   }
-  renderer.draw(state,asset);
+  viewports.draw(ms,renderer,asset,playing||simMoving||spinning);
   // Update only the two moving timeline fields, after reading the canvas size.
   if(advance){if(playing){syncTime();sampleFps(ms);}else limits();}
  }catch(e){
@@ -276,13 +293,13 @@ find('width').oninput=e=>changeWidth(e.target.value);
 for(const a of widthButtons)a.onclick=()=>changeWidth(a.dataset.width);
 find('light').oninput=e=>{state.light=+e.target.value;syncTrack(e.target);find('light-value').textContent=Math.round(state.light*100)+'%';schedule();};
 find('hair-toggle').onchange=e=>{state.showHair=e.target.checked;schedule();};
-for(const [id,angle,label] of [['front',0,'正面'],['left',-Math.PI/4,'左前 45°'],['right',Math.PI/4,'右前 45°']]){
- find(id).onclick=()=>{cameraPanel.release();spinning=false;find('spin').setAttribute('aria-pressed','false');state.angle=angle;state.tilt=0;sayView(label,id);schedule();};
+for(const [id,label] of [['front','正面'],['left','左前 45°'],['right','右前 45°']]){
+ find(id).onclick=()=>{if(!asset)return;stopSpin();viewports.mode(id);sayView(label,id);schedule();};
 }
-find('reset-view').onclick=()=>{if(!asset)return;cameraPanel.release();spinning=false;find('spin').setAttribute('aria-pressed','false');state.angle=.26;state.tilt=.12;state.zoom=1;sayView('初始视角');schedule();};
+find('reset-view').onclick=()=>{if(!asset)return;setPanMode(false);stopSpin();viewports.mode('free');Object.assign(viewports.current().s,initialOrbit());sayView('初始视角');schedule();};
 for(const slider of document.querySelectorAll('.v-slider'))syncTrack(slider);
 find('spin').onclick=()=>{if(!asset)return;spinning=!spinning;find('spin').setAttribute('aria-pressed',String(spinning));sayView(spinning?'自动旋转':'自由视角');lastMs=0;schedule();};
-find('shot').onclick=()=>{if(!renderer||!asset)return;try{const a=document.createElement('a');a.href=renderer.png(asset,state);a.download='fiberbench-preview.png';a.click();}catch(e){setError(e.message);}};
+find('shot').onclick=()=>{if(!renderer||!asset)return;try{const a=document.createElement('a');a.href=renderer.png(asset,viewports.activeState(),viewports.current().canvas);a.download='fiberbench-preview.png';a.click();}catch(e){setError(e.message);}};
 document.addEventListener('visibilitychange',()=>{lastMs=frameStart=0;if(simState){resetMotionPose();schedule();}});
 followInput.onchange=()=>{asset?.setFollow(followInput.checked);schedule();};
 find('clip').onchange=e=>{
@@ -299,41 +316,31 @@ find('play').onclick=()=>{
  if(playing&&time>=duration){time=0;pendingPose=true;resetMotionPose();}
  lastMs=0;limits();schedule();
 };
-canvas.onpointerdown=e=>{
- if(!asset||!e.isPrimary||e.button!==0)return;
- const painting=!!((e.shiftKey||grooming)&&simState?.enabled&&state.showHair);
- if(state.camera&&!painting)return;
- drag=[e.clientX,e.clientY,painting,e.pointerId];canvas.setPointerCapture(e.pointerId);
- spinning=false;find('spin').setAttribute('aria-pressed','false');sayView(painting?'毛发扰动':'自由视角');canvas.classList.toggle('sim-brush',painting);
-};
-canvas.onpointermove=e=>{
- if(!drag||e.pointerId!==drag[3])return;
- const dx=e.clientX-drag[0],dy=e.clientY-drag[1],painting=drag[2];
- if(painting&&simState?.enabled){
-  const r=canvas.getBoundingClientRect(),vector=viewBrush({x:e.clientX-r.left,y:e.clientY-r.top,dx,dy,width:r.width,height:r.height,strength:+strengthInput.value/100},state,asset.bounds);
-  if(vector){brush={vector,until:performance.now()+115};simMoving=simForce=true;simInfo.dataset.brushes=String(1+(+simInfo.dataset.brushes||0));}
- }else if(!painting){state.angle+=dx*.009;state.tilt=Math.max(-.72,Math.min(.72,state.tilt-dy*.007));}
- drag=[e.clientX,e.clientY,painting,e.pointerId];schedule();
-};
-canvas.onpointerup=canvas.onpointercancel=canvas.onlostpointercapture=e=>{
- if(e.pointerId!==drag?.[3])return;
- if(drag[2])sayView(state.camera?'自定义相机':'自由视角');
- drag=null;canvas.classList.toggle('sim-brush',grooming);
-};
-canvas.addEventListener('wheel',e=>{if(!asset||state.camera)return;e.preventDefault();state.zoom=Math.max(.38,Math.min(4,state.zoom*Math.exp(-e.deltaY*.001)));schedule();},{passive:false});
 installPanelGrips();
-const cameraPanel=installCameraPanel({state,canvas,bounds:()=>asset?.bounds,onChange:camera=>{
- drag=null;brush=null;spinning=false;
- find('spin').setAttribute('aria-pressed','false');
- find('spin').disabled=followInput.disabled=!!camera;
- if(followInput.checked){followInput.checked=false;asset?.setFollow(false);}
- sayView(camera?'自定义相机':'自由视角');
- setBrushMode(grooming);schedule();
+function stopSpin(){spinning=false;find('spin').setAttribute('aria-pressed','false');}
+function modeNotice(){
+ const active=!!state.camera;find('spin').disabled=!!viewports?.named();followInput.disabled=active;
+ if(active&&followInput.checked){followInput.checked=false;asset?.setFollow(false);}
+ const p=viewports?.current();document.querySelector('.view-badge').textContent=p?.mode?.startsWith('cam:')?'CAM':p?.mode==='persp'?'PERSP':'ORTHO';
+}
+let viewports=null;
+const cameraPanel=installCameraPanel({bounds:()=>asset?.bounds,api:()=>viewports,onChange:()=>{
+ viewports?.sync();modeNotice();updatePointerMode();schedule();
 }});
+viewports=installViewports({state,canvas,bounds:()=>asset?.bounds,cameras:()=>cameraPanel,
+ onChange:()=>{modeNotice();if(viewports){cameraPanel.sync();updatePointerMode();}schedule();},releaseSurface:c=>renderer?.clearEditor(c),
+ tool:()=>grooming?'brush':panning?'pan':'orbit',stopSpin,
+ brush:({event:e,b,dx,dy,view})=>{
+  if(!simState?.enabled||!grooming||!state.showHair)return;
+  const vector=viewBrush({x:e.clientX-b.left,y:e.clientY-b.top,dx,dy,width:b.width,height:b.height,strength:+strengthInput.value/100},view,asset.bounds);
+  if(vector){brush={vector,until:performance.now()+115};simMoving=simForce=true;simInfo.dataset.brushes=String(1+(+simInfo.dataset.brushes||0));}
+ }
+});
+viewports.sync();cameraPanel.sync();
 new ResizeObserver(()=>schedule()).observe(canvas);
 async function start(){
  try{
-  renderer=await createRenderer(canvas,{onError:(e)=>setError(e)});
+  renderer=await createRenderer(canvas,{onError:e=>setError(e)});
   const a=renderer.meta;find('gpu').textContent=a.fallback?'WebGPU / 软件设备':'WebGPU / 已连接';
   find('gpu').dataset.vendor=a.vendor;find('gpu').dataset.architecture=a.architecture;find('gpu').dataset.fallback=String(a.fallback);
 

@@ -22,7 +22,9 @@ fn clip(p:vec3f)->vec4f {
  let depth=viewDepth(p);
  let w=select(1.,depth,C.flags.w>.5);
  let xy=vec2f(dot(v,C.right.xyz),dot(v,C.up.xyz))-C.lens.xy*w;
- let z=select(shadeDepth(p),(depth-C.lens.z)*C.back.w,C.flags.z>.5);
+ // Reverse-Z, evaluated directly (not 1 minus a nearly-one depth).
+ let range=max(C.lens.w-C.lens.z,1e-9);
+ let z=select(1.-shadeDepth(p),(C.lens.w-depth)*select(1.,C.lens.z,C.flags.w>.5)/range,C.flags.z>.5);
  return vec4f(xy/vec2f(C.right.w,C.up.w),z,w);
 }
 struct Solid{
@@ -79,7 +81,7 @@ struct LineDraw{
  let start=mix(a,b,lo);let end=mix(a,b,hi);
  let p=clip(start);let q=clip(end);
  let pixels=.5*C.screen.xy;let xy=(q.xy/max(q.w,1e-7)-p.xy/max(p.w,1e-7))*pixels;
- let lengthPx=max(length(xy),.0001);let ux=xy/lengthPx;
+ let lengthPx=length(xy);let ux=select(vec2f(1.,0.),xy/max(lengthPx,1e-6),lengthPx>1e-6);
  let uy=vec2f(-ux.y,ux.x);
  let endpoints=array<vec2f,6>(vec2f(0.,-1.),vec2f(1.,-1.),vec2f(0.,1.),vec2f(0.,1.),vec2f(1.,-1.),vec2f(1.,1.));
  let pt=endpoints[v];let margin=.65+C.screen.z*.5;
@@ -107,7 +109,7 @@ struct HairOut{@location(0) weighted:vec4f,@location(1) coverage:vec4f};
 @fragment fn hairPixel(o:LineDraw)->HairOut{
  let h=.5*C.screen.z;
  let cross=max(0.,min(.5,o.metric.x+h)-max(-.5,o.metric.x-h));
- let ends=clamp(o.metric.y+.5,0.,1.)*clamp(o.segmentLength-o.metric.y+.5,0.,1.);
+ let ends=clamp(min(o.metric.y,o.segmentLength-o.metric.y)+.5,0.,1.);
  let ink=cross*ends*o.pigment.a;
  if(ink<.0008){discard;}
  let L=normalize(vec3f(-.63,.82,.85));
@@ -116,7 +118,8 @@ struct HairOut{@location(0) weighted:vec4f,@location(1) coverage:vec4f};
  let softSheen=pow(max(0.,1.-dotH*dotH),1.7);
  let depth=o.distanceShade;
  let lit=.52+(.35*softSheen+.27*(1.-depth))*C.screen.w;
- let mass=ink*exp(-11.*(depth-.40));
+ // Constant normalization leaves the weighted mean unchanged and reduces FP16 overflow.
+ let mass=ink*exp(-11.*depth);
  return HairOut(vec4f(o.pigment.rgb*lit*mass,mass),vec4f(ink));
 }
 

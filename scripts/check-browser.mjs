@@ -1,3 +1,4 @@
+import {checkDepth} from './check-depth.mjs';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import fs from 'node:fs/promises';
@@ -40,13 +41,14 @@ try {
  ws.addEventListener('message',e=>{
   const r=JSON.parse(e.data);
   if(r.id){const p=promises.get(r.id);promises.delete(r.id);if(p)r.error?p.reject(Error(r.error.message)):p.resolve(r.result);}
+  if(r.method==='Fetch.requestPaused'){const q=r.params,filename=new URL(q.request.url).pathname.split('/').at(-1);fs.readFile(path.join(process.env.FIBERBENCH_BASELINE_SHADER_DIR,filename)).then(body=>ask('Fetch.fulfillRequest',{requestId:q.requestId,responseCode:200,responseHeaders:[{name:'content-type',value:'text/javascript; charset=utf-8'}],body:body.toString('base64')}));}
   if(r.method==='Network.requestWillBeSent')requests.push({id:r.params.requestId,url:r.params.request.url});
   if(r.method==='Network.loadingFailed')blocked.push({id:r.params.requestId,why:r.params.blockedReason,err:r.params.errorText});
   if(r.method==='Page.fileChooserOpened')pickers.push(r.params.mode);
   if(r.method==='Runtime.exceptionThrown')exceptions.push(r.params.exceptionDetails.text);
  });
  const ask=(method,params={})=>new Promise((resolve,reject)=>{const id=++num;promises.set(id,{resolve,reject});ws.send(JSON.stringify({id,method,params}));});
- const js=async (expression,userGesture=false)=>{const x=await ask('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true,userGesture});if(x.exceptionDetails)throw Error(x.exceptionDetails.text);return x.result.value;};
+ const js=async (expression,userGesture=false)=>{const x=await ask('Runtime.evaluate',{expression,returnByValue:true,awaitPromise:true,userGesture});if(x.exceptionDetails)throw Error(x.exceptionDetails.exception?.description||x.exceptionDetails.text);return x.result.value;};
  await ask('Runtime.enable');await ask('Network.enable');await ask('Page.enable');await ask('DOM.enable');
  for(let i=0;i<60;i++){try{page=await fetch(origin+'/');if(page.ok)break;}catch{}await wait(50);}
  assert.ok(page?.ok);
@@ -55,6 +57,7 @@ try {
  assert.equal((await fetch(origin+'/',{method:'POST',body:'non-sensitive QA data'})).status,405);
  assert.equal((await fetch(origin+'/tests/fixture.mjs')).status,404);
  assert.equal((await fetch(origin+'/src/%2e%2e/tests/fixture.mjs')).status,404);
+ if(process.env.FIBERBENCH_BASELINE_SHADER_DIR&&process.env.FIBERBENCH_DEPTH_ONLY)await ask('Fetch.enable',{patterns:['render','shaders'].map(n=>({urlPattern:origin+'/src/'+n+'.mjs',requestStage:'Request'}))});
  await ask('Page.navigate',{url:origin+'/'});
  let ready;
  for(let k=0;k<150;k++){ready=await js("({gpu:document.querySelector('#gpu')?.textContent,error:document.querySelector('#error')?.textContent,source:document.querySelector('#source-name')?.textContent})");if(ready?.error||ready?.gpu?.includes('WebGPU /'))break;await wait(80);}
@@ -72,8 +75,10 @@ try {
  if(process.env.FIBERBENCH_QA_SOFTWARE!=='1')assert.equal(adapter.fallback,'false','requires actual GPU for this QA run');
  const shot=async(name,onlyCanvas=false)=>{
   let clip;
+  if(onlyCanvas)await js("document.documentElement.classList.add('qa-pixels')");
   if(onlyCanvas)clip=await js("(()=>{const b=document.querySelector('canvas').getBoundingClientRect();return{x:b.x,y:b.y,width:b.width,height:b.height,scale:1}})()");
   const {data}=await ask('Page.captureScreenshot',{format:'png',fromSurface:true,...(clip?{clip}:{})});
+  if(onlyCanvas)await js("document.documentElement.classList.remove('qa-pixels')");
   if(name)await fs.writeFile(path.join(artifacts,name),Buffer.from(data,'base64'));
   return data;
  };
@@ -81,6 +86,8 @@ try {
  const frame=()=>js("new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(()=>r(true))))");
  const input=(id,value,type='input')=>js("(()=>{const e=document.getElementById('"+id+"');e.value='"+value+"';e.dispatchEvent(new Event('"+type+"',{bubbles:true}))})()");
  const click=id=>js("document.getElementById('"+id+"').click()",true);
+ if(process.env.FIBERBENCH_DEPTH_ONLY){const baseline=!!process.env.FIBERBENCH_BASELINE_SHADER_DIR;const rows=await checkDepth({js,frame,click,set:input,shot,wait,baseline});const proof={baseline,adapter,rows};await fs.writeFile(path.join(artifacts,baseline?'Depth_Before.json':'Depth_After.json'),JSON.stringify(proof,null,2));console.log(JSON.stringify(proof));await ask('Browser.close').catch(()=>{});}
+ else {
  const base=await shot(null,true);
  await click('hair-replace');await wait(50);
  assert.equal(pickers[3],'selectSingle');
@@ -108,7 +115,7 @@ try {
  await ask('Input.dispatchMouseEvent',{type:'mouseWheel',...center,deltaX:0,deltaY:-125});await frame();
  assert.ok(rotated!==await shot(null,true),'wheel zooms');
  await click('reset-view');await frame();
- assert.ok(base===await shot(null,true),'reset restores initial camera');
+ {const reset=await shot(null,true);if(reset!==base){await fs.writeFile(path.join(artifacts,'qa-before.png'),Buffer.from(base,'base64'));await fs.writeFile(path.join(artifacts,'qa-reset.png'),Buffer.from(reset,'base64'));}assert.ok(base===reset,'reset restores initial camera');}
  await click('sim-enable');await frame();
  assert.equal(await js("document.querySelector('#sim-info').dataset.chainCount"),'18700');
  await shot('Fiberbench_Synthetic_Dynamics.png');
@@ -124,6 +131,7 @@ try {
  const exportSize=[exported.readUInt32BE(16),exported.readUInt32BE(20)];
  assert.deepEqual(exportSize,await js("Array.from(document.querySelectorAll('#view')).flatMap(v=>[v.width,v.height])"));
  await click('sim-enable');await frame();
+ await click('out-add');await click('split-view');await frame();await shot('Fiberbench_Synthetic_Dual_View.png');await click('merge-views');await click('out-delete');await click('reset-view');await frame();
  const controls={pickers,exportSize,presets:presets.size,light:true,drag:true,zoom:true,reset:true,demoActions:true};
 
  await js("(()=>{const el=document.querySelector('#width');el.value='1.63';el.dispatchEvent(new Event('input'));})()");await wait(150);
@@ -173,7 +181,8 @@ try {
   [['small.gltf',glb.subarray(20,20+size)],['parts.bin',glb.subarray(28+size)]],
   [['triangle.fbx',asciiFBX]],[['triangle.stl',asciiSTL]],
   [['triangle.obj',asciiOBJ],['color.mtl','newmtl A\nmap_Kd check.png'],['check.png',checker()]],
-  [['hair.glb',makeFixture({modify:j=>j.meshes[0].primitives.push(...Array(2048).fill(j.meshes[0].primitives[1]))})]]
+  [['hair.glb',makeFixture({modify:j=>j.meshes[0].primitives.push(...Array(2048).fill(j.meshes[0].primitives[1]))})]],
+  [['synthetic-restart-strip.glb',makeFixture({animatedStrand:true,strip:{mode:3,source:Uint32Array.of(0,1,0xffffffff,2,3,0xffffffff)}})]]
  ];
  for(const group of cases){
   const primary=group[0][0];
@@ -202,6 +211,11 @@ try {
    assert.ok(await js("document.querySelector('#sim-enable').disabled&&document.querySelector('#timeline').hidden&&document.querySelector('#hair-replace').disabled"));
   }
   if(primary==='hair.glb')assert.equal(got.lines,'4,098');
+  if(primary==='synthetic-restart-strip.glb'){
+   assert.equal(got.lines,'2');assert.equal(got.tex,'2');
+   assert.match(await js("document.querySelector('#notices').textContent"),/非标准条带分隔符/);
+   assert.ok(await js("!document.querySelector('#hair-replace').disabled && document.querySelector('#clip').options.length===2"));
+  }
  }
  const appRequests=requests.map(a=>a.url);
  assert.ok(appRequests.filter(u=>/^https?:/.test(u)).every(u=>u.startsWith(origin+'/')),appRequests.join('\n'));
@@ -220,8 +234,10 @@ try {
  await wait(250);await ask('Emulation.setDeviceMetricsOverride',{width:390,height:850,deviceScaleFactor:1,mobile:true});await wait(170);
  const narrow=await js("({width:document.documentElement.clientWidth,scroll:document.documentElement.scrollWidth})");assert.equal(narrow.width,narrow.scroll);
  await shot('Fiberbench_Responsive_390.png');
- await js("document.querySelector('#camera-card summary').click()");await click('cam-capture');await input('cam-type','PERSP');await frame();
- assert.ok(await js("document.documentElement.scrollWidth===document.documentElement.clientWidth&&document.querySelector('#rail-grip').offsetWidth===0"));
+ await js("document.querySelector('#camera-card summary').click()");await click('cam-capture');await input('cam-type','PERSP');
+ await click('cam-stage-toggle');await frame();
+ assert.ok(await js("document.documentElement.scrollWidth===document.documentElement.clientWidth&&document.querySelector('#rail-grip').offsetWidth===0&&document.querySelectorAll('.scene-canvas')[1].width>32"));
+ await click('cam-stage-toggle');
  await ask('Emulation.clearDeviceMetricsOverride');
  // The local launcher and standalone HTML must both execute the exact hashed
  // checker. Exercise a real invalid index and a healthy file without uploads.
@@ -258,4 +274,5 @@ try {
  assert.deepEqual(exceptions,[]);
  await fs.writeFile(path.join(artifacts,'Fiberbench_Browser_QA.json'),JSON.stringify(report,null,2)+'\n');
  console.log(JSON.stringify(report,null,2));await ask('Browser.close').catch(()=>{});
+ }
 }finally{ws?.close();browser.kill();server.kill();}

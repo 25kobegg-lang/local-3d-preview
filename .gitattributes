@@ -3,3 +3,10 @@ diagnostics.html text eol=lf
 *.command text eol=lf
 # The batch launcher also needs CRLF in a source ZIP, not just a Git checkout.
 *.cmd -text whitespace=cr-at-eol
+
+# Deterministic installer: source bytes and vendored upstream binaries are stable.
+blender/strandlight_baker/** -text
+downloads/*.zip binary
+# Preserve exact upstream notice bytes (including original trailing spaces).
+blender/strandlight_baker/vendor/NOTICE whitespace=-trailing-space
+blender/strandlight_baker/vendor/THIRD_PARTY.txt whitespace=-trailing-space

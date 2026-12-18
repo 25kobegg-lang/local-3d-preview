@@ -62,7 +62,7 @@ test('launchers allocate distinct loopback ports and reject non-local Host, writ
     assert.equal(await status(url + 'sample.glb'), 404);
     assert.equal(await status(url + 'server.mjs'), 404);
     assert.equal(await status(url + 'tools/'), 404);
-    assert.equal(await status(url + 'tools/offline-exporter/export.py'), 404);
+    assert.equal(await status(url + 'tools/fiberbench_hair_uv_bridge/hair_uv_bridge.py'), 404);
   }
 });
 
@@ -99,4 +99,19 @@ test('native launcher starts its own server and stops when Enter is pressed', {t
   child.stdin.end('\n');
   assert.deepEqual(await closed,[0,null]);
   await assert.rejects(status(url));
+});
+
+test('offline companion entry serves an exact ZIP attachment and never exposes its source directory', async t => {
+  const {url}=await start(t);
+  const home=await (await fetch(url)).text();
+  const zipPath='downloads/strandlight-baker-0.1.0.zip';
+  assert.ok(home.includes('href="/'+zipPath+'" download'));
+  assert.match(home,/href="\/strandlight\.html"/);
+  const res=await fetch(url+zipPath);
+  assert.equal(res.status,200);assert.equal(res.headers.get('Content-Type'),'application/zip');
+  assert.match(res.headers.get('Content-Disposition'),/^attachment;/);
+  assert.deepEqual(Buffer.from(await res.arrayBuffer()),readFileSync(new URL('../'+zipPath,import.meta.url)));
+  assert.equal(await status(url+'strandlight.html'),200);
+  assert.equal(await status(url+zipPath,{method:'POST'}),405);
+  assert.equal(await status(url+'blender/strandlight_baker/core.py'),404);
 });

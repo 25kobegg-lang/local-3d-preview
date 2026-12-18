@@ -148,6 +148,10 @@ select:focus-visible {
   height: min(100cqh, calc(100cqw / var(--cam-ratio)));
 }
 .vp-btn:disabled { opacity: .4; cursor: default; }
+canvas#view:is(.pan-mode,.pan-drag):not(.camera-fixed,.sim-brush) { cursor: move; }
+@media (max-width: 370px) {
+  .vp-group .vp-btn { width: 38px; }
+}
 @media (max-width: 880px) {
   .panel-grip, #reset-layout { display: none; }
 }
@@ -842,7 +846,28 @@ canvas#view:focus-visible {
 .camera-card input:disabled { opacity: .45; }
 .camera-card select { cursor: pointer; }
 .cam-presets select { margin: 0; }
-#cam-error { color: var(--warn); }
+#cam-error, #cam-stage-error { color: var(--warn); }
+.camera-stage {
+  display: grid; gap: 7px; padding: 8px;
+  border: 1px solid var(--border-strong); border-radius: 11px; background: var(--bg-well);
+}
+.camera-stage header, .camera-stage-tools { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.camera-stage header { justify-content: space-between; }
+.camera-stage header strong { color: var(--violet-hi); font-size: 11px; font-weight: 600; }
+.camera-stage .tool-button { padding: 4px 7px; font-size: 11px; min-height: 28px; }
+.camera-stage-tools span { flex: 1 1 84px; font-size: 11px; color: var(--ink-mid); }
+.camera-stage-screen {
+  position: relative; min-width: 0; width: 100%; aspect-ratio: 8 / 5; max-height: 250px;
+  overflow: hidden; border: 1px solid var(--border-soft); border-radius: 7px;
+}
+#cam-stage-view, #cam-guide { position: absolute; inset: 0; display: block; width: 100%; height: 100%; }
+#cam-stage-view { cursor: grab; touch-action: none; }
+#cam-stage-view:active { cursor: grabbing; }
+#cam-stage-view:is(.moving-camera,.panning) { cursor: move; }
+#cam-stage-view:focus-visible { outline: 2px solid var(--violet-hi); outline-offset: -2px; }
+#cam-guide { pointer-events: none; color: #d1b6ff; }
+#cam-guide path { fill: none; stroke: currentColor; stroke-width: 1.4; vector-effect: non-scaling-stroke; }
+.camera-stage:has(#cam-stage-move[aria-pressed="true"]) #cam-guide { color: var(--ok); }
 .camera-axis label { color: var(--violet-hi); }
 .camera-axis label:nth-child(2) { color: #f79baf; }
 .camera-axis label:nth-child(3) { color: #89d6bc; }
@@ -1421,3 +1446,37 @@ canvas#view:focus-visible {
   .tool-button { min-height: 38px; }
   .dynamics { gap: 14px; }
 }
+
+/* Single local GPU scene; only split after the user asks. */
+.frame-area{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(0,1fr);align-items:stretch;justify-content:stretch}
+.frame-area[data-count="2"]{grid-template-columns:repeat(2,minmax(0,1fr))}
+.frame-area:is([data-count="3"],[data-count="4"]){grid-template:repeat(2,minmax(0,1fr)) / repeat(2,minmax(0,1fr))}
+.frame-area[data-count="3"]>.scene-pane:first-child{grid-row:span 2}
+.scene-pane{position:relative;min-width:0;min-height:0;overflow:hidden;isolation:isolate;background:#15141f}
+.frame-area:not([data-count="1"]) .scene-pane{border:1px solid #383446}
+.frame-area:not([data-count="1"]) .scene-pane.is-active{border-color:#a48bd0}
+.pane-frame{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;container-type:size}
+.pane-draw{position:relative;width:100%;height:100%}
+.scene-pane.cropped .pane-draw{width:min(100cqw,calc(100cqh * var(--frame-aspect)));height:min(100cqh,calc(100cqw / var(--frame-aspect)))}
+.pane-draw canvas,.camera-guides{position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none}
+.camera-guides,.brush-ring{pointer-events:none}
+.camera-guides path{fill:none;stroke:#91899b;stroke-width:1.3}
+.camera-guides path.selected{stroke:#ffbc65;stroke-width:1.8}
+.camera-guides circle{fill:#ffbf68;stroke:#473523}
+.brush-ring{position:absolute;transform:translate(-50%,-50%);border:1.5px solid #fff;border-radius:50%;box-shadow:0 0 0 1px #171320bd,inset 0 0 0 1px #1713208c;z-index:3}
+.brush-ring[hidden]{display:none}
+.pane-tools{position:absolute;z-index:2;top:6px;right:6px;display:flex;gap:3px;max-width:calc(100% - 10px)}
+.pane-tools :is(select,button),.camera-stage-tools select{color:#f2edf7;background:#2a2735;border:1px solid #5a5269;border-radius:6px;padding:3px 5px;max-width:100%}
+.pane-tools button:disabled{display:none}.camera-stage-tools{display:flex;gap:5px;flex-wrap:wrap}
+#scene-list{display:grid;gap:4px;max-height:170px;overflow:auto}
+#scene-list button{width:100%;text-align:left}#scene-list button[aria-pressed="true"]{border-color:#cfb3f4}
+.scene-pane.transforming canvas{cursor:move}
+@media(max-width:640px){.frame-area[data-count="2"]{grid-template:repeat(2,minmax(0,1fr))/minmax(0,1fr)}}
+
+/* The browser QA compares the model, not changing editor widgets. */
+.qa-pixels :is(.vp-tools,.vp-hint,.pane-tools,.camera-guides,.brush-ring){visibility:hidden!important}.qa-pixels .scene-canvas{outline:0!important}
+
+.addon-pair { padding: .5rem .7rem; border: 1px solid currentColor; border-radius: .65rem; font-size: .8rem; }
+.addon-pair summary { cursor:pointer; font-weight:600; }
+.addon-pair p { margin:.6rem 0; }
+.addon-pair a { margin-block:.25rem; }

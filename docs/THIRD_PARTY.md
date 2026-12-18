@@ -77,3 +77,7 @@ THIS SOFTWARE.
 ## Basis Universal
 
 src/basis-module.mjs is a modified Emscripten glue module, from the Basis transcoder distributed with Three.js 0.187.0. Filesystem, URL, and streaming loaders were removed, and an ESM export was added. The src/basis-bytes*.mjs modules together contain the original pinned WASM bytes in base64. See BASIS-LICENSE.txt and BASIS-NOTICE.txt. Exact input hashes and reproduction steps are in scripts/build-basis.mjs.
+
+## Blender companion
+
+The companion encoder is distinct from the viewer decoder. The pinned upstream files, hashes and notices are in [the add-on vendor directory](../blender/strandlight_baker/vendor/SOURCES.txt).

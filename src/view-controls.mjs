@@ -1,4 +1,4 @@
-import {fromOrbit,validateCamera} from './camera.mjs';
+import {frameAspect,validateCamera,fovPair,lensForFov} from './camera.mjs';
 
 const find=id=>document.getElementById(id);
 const clamp=(v,min,max)=>Math.max(min,Math.min(v,max));
@@ -58,7 +58,7 @@ export function installPanelGrips(){
  layout();
 }
 
-export function installCameraPanel({state,canvas,bounds,onChange}){
+export function installCameraPanel({api,bounds,onChange}){
  const cam=id=>find('cam-'+id);
  const saved=new Map(),editor=cam('editor'),picker=cam('pick');
  let serial=0,invalid=false;
@@ -74,90 +74,79 @@ export function installCameraPanel({state,canvas,bounds,onChange}){
   }
   cam('transform').append(group);
  }
- function fields(c){
-  const values={px:c.position[0],py:c.position[1],pz:c.position[2],rx:c.rotation[0],ry:c.rotation[1],rz:c.rotation[2],
-   lens:c.lens,width:c.sensorWidth,height:c.sensorHeight,scale:c.scale,shiftX:c.shiftX,shiftY:c.shiftY,near:c.near,far:c.far};
+ function numbers(values){
   for(const [name,value] of Object.entries(values))cam(name).value=String(Number(value.toPrecision(10)));
+ }
+ const setPosition=c=>numbers({px:c.position[0],py:c.position[1],pz:c.position[2]});
+ function fields(c){
+  setPosition(c);
+  numbers({rx:c.rotation[0],ry:c.rotation[1],rz:c.rotation[2],
+   lens:c.lens,width:c.sensorWidth,height:c.sensorHeight,scale:c.scale,shiftX:c.shiftX,shiftY:c.shiftY,near:c.near,far:c.far,
+   'frame-width':Number.isFinite(c.frameWidth)?c.frameWidth:1920,'frame-height':Number.isFinite(c.frameHeight)?c.frameHeight:1080});
   cam('type').value=c.type;cam('fit').value=c.fit;cam('ratio').value=c.ratio??'0';
+  cam('name').value=saved.get(picker.value)?.name??'';
  }
  function read(){
   const n=id=>cam(id).valueAsNumber;
   const vector=prefix=>['x','y','z'].map(k=>n(prefix+k));
-  const ratio=cam('ratio').value,[w,h]=ratio.split('/').map(Number);
+  const ratio=cam('ratio').value,frameWidth=n('frame-width'),frameHeight=n('frame-height');
   return {type:cam('type').value,fit:cam('fit').value,position:vector('p'),rotation:vector('r'),
-   ratio,aspect:w?w/h:0,lens:n('lens'),sensorWidth:n('width'),sensorHeight:n('height'),
+   ratio,frameWidth,frameHeight,aspect:frameAspect(ratio,frameWidth,frameHeight),lens:n('lens'),sensorWidth:n('width'),sensorHeight:n('height'),
    near:n('near'),far:n('far'),shiftX:n('shiftX'),shiftY:n('shiftY'),scale:n('scale')};
  }
  function sync(){
-  const active=!!state.camera,loaded=!!bounds(),ortho=cam('type').value==='ORTHO';
-  editor.hidden=!active;
-  cam('capture').disabled=!loaded||active;cam('release').disabled=!active;
-  cam('save').disabled=!loaded||invalid||saved.size>=12;
-  cam('delete').disabled=!saved.has(picker.value);picker.disabled=!saved.size;
-  cam('lens-label').hidden=cam('sensor').hidden=ortho;
-  cam('scale-label').hidden=!ortho;
-  cam('width').disabled=cam('fit').value==='VERTICAL';
-  cam('height').disabled=cam('fit').value!=='VERTICAL';
-  cam('status').classList.toggle('active',active);
-  cam('status').textContent=active?(state.camera.type==='PERSP'?'透视 · 已锁定':'正交 · 已锁定'):'自由视角';
-  cam('info').textContent=!loaded?'先导入模型，再从视窗读取当前视角。':
-   saved.size>=12?'已存满 12 个机位，删除一个可继续保存。':
-   active?'修改参数即时预览。退出相机可恢复拖动旋转。':'可从当前视角创建相机，也可以直接保存机位。';
-  document.querySelector('.view-badge').textContent=state.camera?.type??'ORTHO';
-  canvas.classList.toggle('camera-fixed',active);
-  canvas.classList.toggle('camera-crop',!!state.camera?.aspect);
-  canvas.style.setProperty('--cam-ratio',String(state.camera?.aspect||1));
+  const c=saved.get(picker.value)?.camera,loaded=!!bounds(),ortho=cam('type').value==='ORTHO';
+  editor.hidden=!c;cam('capture').disabled=!loaded||saved.size>=12;cam('release').disabled=!loaded;
+  cam('save').disabled=!c||invalid||saved.size>=12;
+  cam('delete').disabled=find('out-delete').disabled=!c;find('out-add').disabled=cam('capture').disabled;picker.disabled=!saved.size;
+  cam('frame').hidden=cam('ratio').value!=='CUSTOM';
+  cam('lens-label').hidden=cam('sensor').hidden=cam('fov-line').hidden=ortho;cam('scale-label').hidden=!ortho;
+  cam('width').disabled=cam('fit').value==='VERTICAL';cam('height').disabled=cam('fit').value!=='VERTICAL';
+  cam('status').textContent=c?'编辑：'+saved.get(picker.value).name:'未选择相机';
+  cam('info').textContent=loaded?'新建会从当前视角取景。物体栏只选中相机，各个视窗的下拉框独立取景。':'先导入模型或打开合成演示。';
+  if(c&&!invalid){const f=fovPair(c,c.aspect||api().aspect());cam('fov').value=Number(f[cam('fov-axis').value==='V'?'vertical':'horizontal'].toFixed(5));}
+  const list=find('scene-list'),entries=[...saved.entries()];
+  const key=JSON.stringify([entries.map(([id,e])=>[id,e.name]),picker.value]);if(list.dataset.stamp!==key){
+   list.dataset.stamp=key;list.replaceChildren();
+   for(const [id,e] of entries){const b=document.createElement('button');b.type='button';b.className='tool-button';b.dataset.cameraId=id;
+    b.setAttribute('aria-pressed',String(id===picker.value));b.textContent='▧  '+e.name;b.onclick=()=>select(id);list.append(b);}
+  }
  }
- function error(message=''){
-  invalid=!!message;
-  cam('error').hidden=!invalid;cam('error').textContent=message;
+ function error(message=''){invalid=!!message;cam('error').hidden=!invalid;cam('error').textContent=message;}
+ function select(id){
+  picker.value=saved.has(id)?id:'';const v=saved.get(id);if(v)fields(v.camera);error();changed();
  }
- function commit(c){
-  const message=c?validateCamera(c):'';
-  error(message);
-  if(!message){state.camera=c;onChange(c);}
-  sync();
+ function changed(){sync();onChange();}
+ function create(c){
+  if(!c||saved.size>=12||validateCamera(c))return;
+  const id=String(++serial),name='相机 '+id,option=new Option(name,id);
+  saved.set(id,{camera:structuredClone(c),name,option});picker.add(option);select(id);api().viewSelected(id);changed();
  }
- function load(c){
-  if(c)fields(c);
-  commit(c);
+ function move(c){
+  const entry=saved.get(picker.value);if(!entry||invalid||validateCamera(c))return;
+  entry.camera=c;fields(c);changed();
  }
- function capture(){
-  if(!bounds())return;
-  picker.value='';
-  load(fromOrbit(state,bounds(),canvas.width/canvas.height));
- }
- function release(){
-  picker.value='';
-  if(state.camera)load(null);
-  else{error();sync();}
- }
- function reset(){
-  saved.clear();serial=0;
-  while(picker.options.length>1)picker.remove(1);
-  release();
- }
- editor.oninput=()=>{
-  picker.value='';
-  commit(read());
+ function reset(){saved.clear();serial=0;while(picker.options.length>1)picker.remove(1);picker.value='';error();sync();}
+ function del(){if(!saved.delete(picker.value))return;picker.remove(picker.selectedIndex);select([...saved.keys()].at(-1)??'');}
+ editor.oninput=e=>{
+  const entry=saved.get(picker.value);if(!entry)return;
+  if(e.target===cam('name')){
+   entry.name=e.target.value.trim().slice(0,40)||'相机 '+picker.value;entry.option.textContent=entry.name;
+  }else if(e.target!==cam('fov-axis')){
+   const draft=read();
+   if(e.target===cam('fov')){
+    const n=lensForFov(draft,draft.aspect||api().aspect(),cam('fov-axis').value,e.target.valueAsNumber);
+    if(!Number.isFinite(n)||n<=0){error('FOV 需大于 0° 且小于 180°。');sync();return;}
+    draft.lens=n;cam('lens').value=Number(n.toPrecision(10));
+   }
+   const err=validateCamera(draft);error(err);if(!err)entry.camera=draft;
+  }
+  changed();
  };
- cam('capture').onclick=capture;
- cam('release').onclick=release;
- cam('save').onclick=()=>{
-  if(!state.camera)capture();
-  if(!state.camera||invalid||saved.size>=12)return;
-  const id=String(++serial),label='机位 '+id+' · '+(state.camera.type==='PERSP'?'透视':'正交');
-  // Camera edits construct a fresh object. No files, names or storage are used.
-  saved.set(id,state.camera);picker.add(new Option(label,id));picker.value=id;sync();
- };
- picker.onchange=()=>{
-  if(saved.has(picker.value))load(saved.get(picker.value));
-  else release();
- };
- cam('delete').onclick=()=>{
-  if(!saved.delete(picker.value))return;
-  picker.remove(picker.selectedIndex);picker.value='';sync();
- };
- reset();
- return {release,reset};
+ cam('name').onchange=()=>{cam('name').value=saved.get(picker.value)?.name??'';};
+ cam('capture').onclick=()=>create(api().capture());cam('release').onclick=()=>api().mode('free');
+ cam('save').onclick=()=>{if(!invalid)create(saved.get(picker.value)?.camera);};
+ picker.onchange=()=>{if(saved.has(picker.value)){select(picker.value);api().viewSelected(picker.value);}else api().mode('free');};
+ cam('delete').onclick=del;find('out-delete').onclick=del;find('out-add').onclick=()=>create(api().capture());
+ return {entries:()=>saved,selected:()=>saved.get(picker.value)?.camera,selectedId:()=>picker.value,move,select,reset,sync};
 }

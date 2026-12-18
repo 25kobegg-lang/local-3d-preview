@@ -1,0 +1,12 @@
+Basis Universal KTX2 encoder (offline Node.js runtime; not browser-executed)
+Upstream revision: https://github.com/BinomialLLC/basis_universal/tree/32c7b74ea77ab593a83d0cb6773c69d42f18c050
+Basis Universal: Apache-2.0; see LICENSE, NOTICE and additional third-party notices.
+Binary files are original upstream builds, not generated from project assets.
+Local filename / upstream path / upstream Git blob SHA-1 / SHA-256:
+basis_encoder.cjs webgl/encoder/build/basis_encoder.js ce4bb634c2a53c5439be77481978a519d4c96447 9244d4b6b277ab4f2b4a411e6b19e9e6fdf15a1df0b0da171c4b4b542019d888
+basis_encoder.wasm webgl/encoder/build/basis_encoder.wasm bcb4d9e00e02d9c80fb664b79b6c6b7ed7bff1ee 360b23bb28f9fe08e7078dfaaed7a3eaef3966e659942bab7137d99fa5291cc5
+LICENSE LICENSE 94ea880430871f065fc4d9aef92fb5854003bd01 065fcf48d6af21c0b75e23be5ed5753aee75c892e1c2cf178fa6736305614a5c
+NOTICE NOTICE 49486b59f131a140a557d56ee83d1cf3991b581d a710c77f53231533f19fbc00e04a7109077f2dec74232b62a96f2ac1a1c04c85
+zstd_LICENSE zstd/LICENSE a793a802892567f17d464a831e2e531dc8833f55 2c1a7fa704df8f3a606f6fc010b8b5aaebf403f3aeec339a12048f1ba7331a0b
+THIRD_PARTY.txt contains additional notices for included third-party components.
+Node.js is not bundled. The viewer-side decoder is documented separately.

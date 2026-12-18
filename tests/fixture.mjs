@@ -94,6 +94,12 @@ export function makeFixture(opt={}){
  if(opt.badAccessor)doc.accessors[0].count=123456;
  if(opt.extension)doc.extensionsRequired=[opt.extension];
  if(opt.custom)doc.extras={fiberbenchHair:{version:999}};
+ if(opt.strip){
+  const {mode,source}=opt.strip,prim=doc.meshes[0].primitives[mode>=4?0:1];
+  const component=source instanceof Uint8Array?5121:source instanceof Uint16Array?5123:5125;
+  prim.mode=mode;prim.indices=get(source,'SCALAR',source.length,component);
+  doc.buffers[0].byteLength=end;
+ }
  if(opt.modify)opt.modify(doc);
  let jb=Buffer.from(JSON.stringify(doc)),jp=Buffer.alloc((4-jb.length%4)%4,0x20),bn=Buffer.concat(blocks),header=Buffer.alloc(12),jhead=Buffer.alloc(8),bhead=Buffer.alloc(8);
  header.writeUInt32LE(0x46546c67,0);header.writeUInt32LE(2,4);header.writeUInt32LE(12+8+jb.length+jp.length+8+bn.length,8);

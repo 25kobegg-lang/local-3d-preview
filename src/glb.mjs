@@ -2,7 +2,8 @@ import {imageFormat,readKtx2} from './ktx-info.mjs';
 import {I,mul,trs,slerp,normalMatrix,unit} from './math.mjs';
 
 export const MAX_BYTES=120*1024*1024;
-const MAX_DECODED=168*1024*1024,MAX_ELEMENTS=12_000_000;
+const MAX_DECODED=168*1024*1024,MAX_ELEMENTS=12_000_000,MAX_DRAW_INDICES=6_000_000;
+const INDEX_MAX={5121:0xff,5123:0xffff,5125:0xffffffff};
 const TYPES={SCALAR:1,VEC2:2,VEC3:3,VEC4:4,MAT4:16};
 const FORMATS={5120:[1,'getInt8'],5121:[1,'getUint8'],5122:[2,'getInt16'],5123:[2,'getUint16'],5125:[4,'getUint32'],5126:[4,'getFloat32']};
 const E=x=>{throw Error(x)};
@@ -69,28 +70,55 @@ export function imageDimensions(b,mime){
  }
  E('无法按 PNG 或 JPEG 读取图像尺寸。');
 }
-function makeIndices(raw,mode,n){
+function makeIndices(raw,mode,n,budget,marker,allowRestart){
  const ix=raw??Uint32Array.from({length:n},(_,i)=>i);
- for(const i of ix)if(!int(i,n-1))E('网格索引越界。');
+ const invalid=()=>E('网格索引越界。');
+ let restarted=false;
+ for(const i of ix){
+  if(allowRestart&&i===marker&&i>=n)restarted=true;
+  else if(!int(i,n-1)||i===marker)invalid();
+ }
+ const checkBudget=size=>{if(size>budget)E('绘制索引过多。');};
  if(mode===4||mode===1){
   if(ix.length%(mode===4?3:2))E('网格索引长度和拓扑不匹配。');
-  return ix;
+  checkBudget(ix.length);return {indices:ix,restarted:false};
  }
- let o;
- if(mode===2||mode===3){
-  if(ix.length<2)return new Uint32Array();
-  o=new Uint32Array((ix.length-1+(mode===2?1:0))*2);
-  for(let j=0;j<o.length/2;j++){o[2*j]=ix[j];o[2*j+1]=ix[(j+1)%ix.length];}
-  return o;
- }
- if(mode===5||mode===6){
-  if(ix.length<3)return new Uint32Array();o=new Uint32Array((ix.length-2)*3);
-  for(let j=0;j<ix.length-2;j++){
-   if(mode===6){o.set([ix[0],ix[j+1],ix[j+2]],j*3);continue;}
-   o.set([ix[j+j%2],ix[j+1-j%2],ix[j+2]],j*3);
+ const arity=mode>=4?3:2;
+ const runSize=length=>Math.max(0,length-arity+1)*arity+(mode===2&&length>=2?2:0);
+ // Validate every run and compute the bounded allocation before writing anything.
+ // A single terminator is permitted at the end; leading/empty/short runs are not.
+ function runs(visit){
+  let start=0,count=0;
+  for(let end=0;end<=ix.length;end++){
+   if(end<ix.length&&ix[end]!==marker)continue;
+   if(end===ix.length&&start===end)break;
+   if(end-start<arity)invalid();
+   visit(start,end);count++;start=end+1;
   }
-  return o;
+  // One trailing max value alone isn't evidence of multiple strips.
+  if(count<2)invalid();
  }
+ let size=0;
+ if(restarted)runs((a,b)=>{size+=runSize(b-a);checkBudget(size);});
+ else{size=runSize(ix.length);checkBudget(size);}
+ const indices=new Uint32Array(size);
+ let cursor=0;
+ function expand(from,to){
+  if(to-from<arity)return;
+  if(arity===2){
+   for(let j=from;j+1<to;j++){indices[cursor++]=ix[j];indices[cursor++]=ix[j+1];}
+   if(mode===2){indices[cursor++]=ix[to-1];indices[cursor++]=ix[from];}
+  }else{
+   for(let j=from;j+2<to;j++){
+    const odd=(j-from)&1;
+    indices[cursor++]=mode===6?ix[from]:ix[j+odd];
+    indices[cursor++]=mode===6?ix[j+1]:ix[j+1-odd];
+    indices[cursor++]=ix[j+2];
+   }
+  }
+ }
+ if(restarted)runs(expand);else expand(0,ix.length);
+ return {indices,restarted};
 }
 export function derivedNormals(p,ix){
  const out=new Float32Array(p.length);
@@ -101,10 +129,10 @@ export function derivedNormals(p,ix){
  for(let j=0;j<out.length;j+=3){let d=Math.hypot(out[j],out[j+1],out[j+2]);if(d>1e-9){out[j]/=d;out[j+1]/=d;out[j+2]/=d;}else out[j+2]=1;}
  return out;
 }
-export function parseGLB(payload,{hairAdapters={}}={}){
- return parseDocument(unpack(payload),{hairAdapters});
+export function parseGLB(payload,{hairAdapters={},allowStripRestart=false}={}){
+ return parseDocument(unpack(payload),{hairAdapters,allowStripRestart});
 }
-export function parseDocument({j,b},{hairAdapters={}}={}){
+export function parseDocument({j,b},{hairAdapters={},allowStripRestart=false}={}){
  if(!j||typeof j!=='object'||j.asset?.version!=='2.0')E('需要有效的 glTF 2.0 文件。');
  if(!(b instanceof Uint8Array)||b.length>MAX_BYTES)E('无效或过大的模型缓冲区。');
  const warnings=new Set();let decoded=0;
@@ -226,7 +254,7 @@ export function parseDocument({j,b},{hairAdapters={}}={}){
   if(a&&a.length!==joints.length*16)E('逆绑定矩阵与关节数量不一致。');
   return {joints,ib:joints.map((_,i)=>a?a.subarray(i*16,i*16+16):I())};
  });
- const meshes=list(j.meshes,MAX_NODES,'meshes'),primitives=[];let numPos=0,numIndex=0,parts=0;
+ const meshes=list(j.meshes,MAX_NODES,'meshes'),primitives=[];let numPos=0,numIndex=0,parts=0,restartedStrips=false;
  const parsePrimitive=(o,ni,si)=>{
   if(++parts>MAX_PARTS)E('绘制分段合计超过 '+MAX_PARTS+'，请合并同材质零件。');
   let a=o.attributes??{},tag=o.mode??4;
@@ -236,8 +264,16 @@ export function parseDocument({j,b},{hairAdapters={}}={}){
   if(a.POSITION===undefined)E('网格没有标准 POSITION；压缩属性或私有数据不会被猜测解析。');
   const pos=acc(a.POSITION,'VEC3'),n=pos.length/3,mode=tag>=4?'triangles':'lines';
   numPos+=n;if(numPos>2_000_000)E('用于预览的顶点总数超出 200 万上限。');
-  const indices=makeIndices(o.indices===undefined?null:acc(o.indices,'SCALAR','uint'),tag,n);
-  numIndex+=indices.length;if(numIndex>6_000_000)E('绘制索引过多。');
+  const indexDef=o.indices===undefined?null:slot(accDefs,o.indices,'索引访问器');
+  const raw=o.indices===undefined?null:acc(o.indices,'SCALAR','uint');
+  const view=indexDef&&viewDefs[indexDef.bufferView],component=indexDef?.componentType;
+  // glTF forbids this maximum. The local preview can recognize it as a
+  // restart marker only in ordinary, tightly packed strip index accessors.
+  const allow=allowStripRestart&&(tag===3||tag===5)&&view&&!indexDef.sparse&&view.byteStride===undefined&&
+   !view.extensions?.EXT_meshopt_compression&&!o.extensions?.KHR_draco_mesh_compression&&
+   ((view.byteOffset??0)+(indexDef.byteOffset??0))%FORMATS[component][0]===0;
+  const {indices,restarted}=makeIndices(raw,tag,n,MAX_DRAW_INDICES-numIndex,INDEX_MAX[component],allow);
+  numIndex+=indices.length;restartedStrips||=restarted;
   if(!indices.length)return;
   const normal=a.NORMAL!==undefined?acc(a.NORMAL,'VEC3'):mode==='triangles'?derivedNormals(pos,indices):null;
   const uv=a.TEXCOORD_0!==undefined?acc(a.TEXCOORD_0,'VEC2'):null;
@@ -293,7 +329,9 @@ export function parseDocument({j,b},{hairAdapters={}}={}){
   E(base+'请核对默认场景是否引用网格，或用本机结构检查查看。');
  }
  if(!primitives.some(x=>x.topology==='lines'))warnings.add('没有标准线原语；将只预览网格。');
- return {nodes,parents,order,primitives,materials,images,skins,clips,warnings:[...warnings]};
+ const notes=[...warnings];
+ if(restartedStrips)notes.unshift('检测到非标准条带分隔符；已在本机分段预览，未改写源文件。');
+ return {nodes,parents,order,primitives,materials,images,skins,clips,warnings:notes};
 }
 function sample(r,t){
  const {time,value,dims,inter,path}=r;let left=0,right=time.length-1;

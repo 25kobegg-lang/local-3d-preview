@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {viewBrush,createStrandSimulation} from '../src/strand-sim.mjs';
-import {projection,fromOrbit,projectPoint,validateCamera} from '../src/camera.mjs';
+import * as cameras from '../src/camera.mjs';
+const {projection,fromOrbit,projectPoint,validateCamera}=cameras;
 
 const front={type:'PERSP',position:[0,-5,0],rotation:[90,0,0],lens:50,sensorWidth:36,sensorHeight:24,
  fit:'AUTO',scale:3,near:.1,far:100,shiftX:0,shiftY:0};
@@ -61,6 +62,53 @@ test('custom camera brush uses the same screen axes as the visible model',()=>{
 
 test('invalid camera values never produce a live projection',()=>{
  assert.equal(validateCamera(front),'');
- for(const bad of [{near:0},{far:.01},{lens:0},{position:[Infinity,1,2]},{scale:0},{rotation:[0,NaN,1]}])
+ for(const bad of [{near:0},{far:.01},{lens:0},{position:[Infinity,1,2]},{scale:0},{rotation:[0,NaN,1]},{aspect:Infinity}])
   assert.ok(validateCamera({...front,...bad}));
+});
+test('a panned free viewport captures its actual framing and brushes the same world point',()=>{
+ const bounds={center:[4,7,0],radius:2},state={angle:0,tilt:0,zoom:1,pan:[.5,-.25,0]};
+ const c=projection(fromOrbit(state,bounds,2),2);
+ close(projectPoint(c,[4.5,6.75,0])[0],0);
+ close(projectPoint(c,[4.5,6.75,0])[1],0);
+ const brush=viewBrush({x:200,y:100,dx:15,dy:0,width:400,height:200},state,bounds);
+ assert.deepEqual(brush.origin,[4.5,6.75,0]);
+});
+test('pan preserves orientation, tracks pixels and scales with wheel magnification',()=>{
+ assert.equal(typeof cameras.panOrbit,'function');
+ const b={center:[0,0,0],radius:1},view={angle:0,tilt:0,zoom:1,pan:[0,0,0]};
+ const moved=cameras.panOrbit(view,b,2,20,-10,200);
+ close(moved[0],-.222);close(moved[1],-.111);close(moved[2],0);
+ const closer=cameras.wheelZoom(1,-10,1,200);
+ assert.ok(closer>1);
+ close(closer,cameras.wheelZoom(1,-160,0,200));
+ assert.ok(Math.abs(cameras.panOrbit({...view,zoom:closer},b,2,20,-10,200)[0])<.222);
+ assert.deepEqual(view.pan,[0,0,0]);
+});
+test('the second view moves camera location in Blender coordinates without changing aim or frame',()=>{
+ assert.equal(typeof cameras.moveCameraInView,'function');
+ const bounds={center:[0,0,0],radius:1},stage={angle:0,tilt:0,zoom:1},frame={...front,aspect:3/2,lens:45};
+ const moved=cameras.moveCameraInView(frame,stage,bounds,2,20,-10,200);
+ close(moved.position[0],.222);close(moved.position[1],-5);close(moved.position[2],.111);
+ assert.deepEqual(moved.rotation,front.rotation);
+ assert.equal(moved.aspect,3/2);assert.equal(moved.lens,45);
+ assert.notEqual(frame.position,moved.position);
+ assert.deepEqual(front.position,[0,-5,0]);
+});
+test('custom frame uses the entered dimensions and rejects an incomplete or collapsed frame',()=>{
+ assert.equal(typeof cameras.frameAspect,'function');
+ assert.equal(cameras.frameAspect('CUSTOM',1200,800),1.5);
+ assert.equal(cameras.frameAspect('9/16'),9/16);
+ assert.equal(cameras.frameAspect('0'),0);
+ for(const pair of [[0,800],[1200,NaN],[.5,800],[1,1200],[20000,800]]){
+  assert.ok(Number.isNaN(cameras.frameAspect('CUSTOM',...pair)));
+ }
+});
+test('wire guide shows the true frame aspect and the editor frames both camera and asset',()=>{
+ assert.equal(typeof cameras.cameraGuide,'function');
+ const bounds={center:[0,0,0],radius:1},guides=cameras.cameraGuide(front,1.5,bounds.radius);
+ const [bl,br,tr]=guides[0];
+ close((br[0]-bl[0])/(tr[1]-br[1]),1.5);
+ const frame=cameras.editorBounds(front,bounds),distance=p=>Math.hypot(...p.map((x,i)=>x-frame.center[i]));
+ assert.ok(distance([0,0,5])<frame.radius);
+ assert.ok(distance(bounds.center)+bounds.radius<frame.radius);
 });

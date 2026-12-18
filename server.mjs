@@ -13,9 +13,11 @@ if(!launch && (!Number.isInteger(p)||p<1024||p>65535)){
   process.exit(1);
 }
 const csp="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' blob:; connect-src 'none'; worker-src 'none'; font-src 'none'; media-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'; frame-src 'none'; manifest-src 'none'";
+const addonZip='/downloads/strandlight-baker-0.1.0.zip';
 const allowed=new Map([
+ [addonZip,'application/zip'],['/strandlight.html','text/html; charset=utf-8'],
  ['/index.html','text/html; charset=utf-8'],['/diagnostics.html','text/html; charset=utf-8'],['/styles.css','text/css; charset=utf-8'],
- ...['app','camera','view-controls','math','glb','demo','render','shaders','batches','import','foreign','parsers','ktx-info','ktx-decode','basis-module','basis-bytes','strand-sim','line-texture',...Array.from({length:7},(_,i)=>'basis-bytes-'+i)].map(s=>['/src/'+s+'.mjs','text/javascript; charset=utf-8'])
+ ...['app','camera','camera-stage','view-controls','math','glb','demo','render','shaders','batches','import','foreign','parsers','ktx-info','ktx-decode','basis-module','basis-bytes','strand-sim','line-texture',...Array.from({length:7},(_,i)=>'basis-bytes-'+i)].map(s=>['/src/'+s+'.mjs','text/javascript; charset=utf-8'])
 ]);
 const diagnosticCsp=csp.replace("'wasm-unsafe-eval'","'sha256-1ey6fr2FmY/ArII53hIgnMvy6+XxVwWAJSZlR6oLLEg='").replace("style-src 'self'","style-src 'unsafe-inline'");
 const heads={'Content-Security-Policy':csp,'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin','Permissions-Policy':'camera=(), microphone=(), geolocation=(), payment=(), usb=()','Cache-Control':'no-store','X-Frame-Options':'DENY'};
@@ -25,6 +27,7 @@ const server = http.createServer((req,res)=>{
  if(req.method!=='GET'&&req.method!=='HEAD'){res.setHeader('Allow','GET, HEAD');res.writeHead(405);res.end('Read-only local preview.');return;}
  const u=req.url==='/'?'/index.html':req.url;
  if(u==='/diagnostics.html')res.setHeader('Content-Security-Policy',diagnosticCsp);
+ if(u===addonZip)res.setHeader('Content-Disposition','attachment; filename="strandlight-baker-0.1.0.zip"');
  const type=allowed.get(u);
  if(!type){res.writeHead(404);res.end('Not served.');return;}
  const full=path.join(root,u.slice(1));

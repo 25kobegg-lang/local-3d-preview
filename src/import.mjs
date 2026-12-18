@@ -87,6 +87,8 @@ export async function importLocal(input){
  if(!file.size)fail('文件为空，请先确认文件已完整下载。');
  if(type==='gltf')model=await gltf(file,local);
  else if(['fbx','obj','stl'].includes(type))model=await convertForeign(type,file,files.filter(f=>extension(f)==='mtl'),local);
- else model=parseGLB(await file.arrayBuffer());
+ // This compatibility pass is for local GLB preview only, not the strict
+ // glTF parser or the standalone structure report.
+ else model=parseGLB(await file.arrayBuffer(),{allowStripRestart:true});
  return {model,name:file.name};
 }

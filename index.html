@@ -65,6 +65,7 @@
           <span>移除当前模型</span>
         </button>
         <button type="button" id="reset-layout" class="nav-btn subtle">恢复面板宽度</button>
+        <details class="addon-pair"><summary>Blender 配套插件</summary><p>在 Blender 烘焙，再回到这里预览。</p><a class="nav-btn" href="/downloads/strandlight-baker-0.1.0.zip" download>下载 StrandLight 安装包</a><a class="nav-btn subtle" href="/strandlight.html" target="_blank" rel="noopener noreferrer">安装与导入说明 ↗</a></details>
         <a id="inspect-asset" class="nav-btn subtle" href="./diagnostics.html" target="_blank" rel="noopener noreferrer">GLB 结构检查</a>
       </div>
     </nav>
@@ -73,7 +74,7 @@
       <div class="env-card">
         <div class="env-top">
           <span class="safe-badge"><i aria-hidden="true"></i>LOCAL ONLY</span>
-          <span class="env-ver">v0.5.1</span>
+          <span class="env-ver">v0.6.0 本机</span>
         </div>
         <div class="env-row">
           <span class="env-k">图形引擎</span>
@@ -99,7 +100,7 @@
         <button type="button" class="asset-action" id="remove" title="从预览移除，不删除原文件" hidden>移除</button>
       </div>
       <div class="view-pill">
-        <span class="view-badge">ORTHO</span>
+        <button class="tool-button" id="split-view" type="button" disabled>拆分</button><button class="tool-button" type="button" id="merge-views" disabled>合并</button><span class="view-badge">ORTHO</span>
         <span class="view-sep" aria-hidden="true">·</span>
         <span id="view-state" class="view-mode">初始视角</span>
       </div>
@@ -110,7 +111,7 @@
 
     <section class="viewport-card" aria-label="3D 主视窗">
       <div class="frame-area">
-      <canvas hidden id="view" tabindex="0" aria-label="三维模型画布，拖动旋转，滚轮缩放；开启仿真后按住 Shift 拖动梳毛"></canvas>
+      <canvas hidden id="view" tabindex="0" aria-label="三维模型画布，拖动旋转，滚轮推进拉远，Shift 加中键拖动平移；点击梳毛按钮后左键拖动梳毛"></canvas>
       </div>
       <div class="viewport-atmosphere" aria-hidden="true"></div>
 
@@ -140,7 +141,7 @@
           </button>
         </div>
 
-        <div class="vp-group" role="group" aria-label="自动旋转与重置">
+        <div class="vp-group" role="group" aria-label="旋转、平移与重置">
           <button type="button" id="spin" class="vp-btn" aria-pressed="false" title="自动旋转">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
               <path d="M20 12a8 8 0 0 1-14.3 4.9"/>
@@ -149,6 +150,12 @@
               <path d="M5 20v-4h4"/>
             </svg>
             <span>旋转</span>
+          </button>
+          <button type="button" id="pan-view" class="vp-btn" aria-pressed="false" title="平移视图（也可按住 Shift 拖动中键）" disabled>
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <path d="M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3m12-6 3 3-3 3"/>
+            </svg>
+            <span>平移</span>
           </button>
           <button type="button" id="reset-view" class="vp-btn" title="重置视角">
             <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
@@ -160,7 +167,7 @@
         </div>
       </div>
 
-      <div class="vp-hint" aria-hidden="true">拖动旋转 · 滚轮缩放</div>
+      <div class="vp-hint" aria-hidden="true">拖动旋转 · 滚轮推进／拉远 · Shift＋中键平移</div>
 
       <button type="button" id="empty" class="empty">
         <span class="empty-icon" aria-hidden="true">
@@ -212,7 +219,7 @@
   <!-- Right Card-Based Parameter Inspector -->
   <div id="inspector-grip" class="panel-grip" tabindex="0" role="separator" aria-label="调整右侧栏宽度" aria-orientation="vertical" aria-controls="inspector" title="拖动或用方向键调整宽度，双击恢复"></div>
   <aside id="inspector" class="inspector" aria-label="相机、毛发参数与资产概览">
-    <details class="card camera-card" id="camera-card">
+    <details class="card camera-card" id="outliner" open><summary><span class="card-title">场景物体</span></summary><div class="camera-set"><div id="object-meshes" class="card-hint"></div><div id="scene-list"></div><div class="line-actions"><button id="out-add" type="button" class="tool-button">＋ 相机</button><button id="out-delete" type="button" class="tool-button">删除所选相机</button></div></div></details><details class="card camera-card" id="camera-card">
       <summary><span class="card-title">自定义相机</span><span id="cam-status" class="card-tag">自由视角</span></summary>
       <div class="camera-set">
         <div class="line-actions">
@@ -221,16 +228,29 @@
         </div>
         <p id="cam-info" class="card-hint">先导入模型，再从视窗读取当前视角。</p>
         <div class="cam-presets">
-          <select id="cam-pick" aria-label="切换已保存机位" disabled><option value="">已存机位</option></select>
-          <button type="button" class="tool-button" id="cam-save" disabled>保存</button>
+          <select id="cam-pick" aria-label="切换相机" disabled><option value="">选择相机</option></select>
+          <button type="button" class="tool-button" id="cam-save" disabled>复制</button>
           <button type="button" class="tool-button" id="cam-delete" disabled>删除</button>
         </div>
+        <button type="button" class="tool-button" id="cam-stage-toggle" disabled>拆分视窗</button>
+        <div class="camera-stage-tools">
+          <button type="button" class="tool-button" id="cam-stage-home">框选模型与机位</button>
+          <button type="button" class="tool-button" id="cam-stage-move" aria-pressed="false">移动 G</button>
+          <button type="button" class="tool-button" id="cam-stage-rotate" aria-pressed="false">旋转 R</button>
+          <select aria-label="相机变换约束轴" id="cam-stage-axis"><option value="SCREEN">视图平面</option><option>X</option><option>Y</option><option>Z</option></select>
+        </div>
+        <p class="card-hint">在物体栏选中机位，从自由或正交视窗左键拖动；Esc 退出变换。坐标遵循 Blender。</p>
         <p class="card-hint" id="cam-error" role="status" hidden></p>
         <fieldset id="cam-editor" hidden>
           <legend class="visually-hidden">Blender 坐标相机</legend>
+          <label>相机名称<input type="text" id="cam-name" maxlength="40" spellcheck="false" autocomplete="off"></label>
           <div class="camera-pair">
             <label>投影<select id="cam-type"><option value="ORTHO">正交</option><option value="PERSP">透视</option></select></label>
-            <label>画幅<select id="cam-ratio"><option value="0">随视窗</option><option value="16/9">16 : 9</option><option value="9/16">9 : 16</option><option value="1/1">1 : 1</option><option value="4/3">4 : 3</option><option value="3/4">3 : 4</option></select></label>
+            <label>画幅<select id="cam-ratio"><option value="0">随视窗</option><option value="16/9">16 : 9</option><option value="9/16">9 : 16</option><option value="1/1">1 : 1</option><option value="4/3">4 : 3</option><option value="3/4">3 : 4</option><option value="CUSTOM">自定宽高比</option></select></label>
+          </div>
+          <div class="camera-pair" id="cam-frame" hidden>
+            <label>画幅宽（比例）<input type="number" id="cam-frame-width" min="1" max="16384" step="1"></label>
+            <label>画幅高（比例）<input type="number" id="cam-frame-height" min="1" max="16384" step="1"></label>
           </div>
           <div id="cam-transform"></div>
           <div class="camera-pair">
@@ -238,7 +258,7 @@
             <label id="cam-lens-label">焦距 · mm<input type="number" id="cam-lens" step="1" min=".001"></label>
             <label id="cam-scale-label">正交尺寸<input type="number" id="cam-scale" step=".1" min=".000001"></label>
           </div>
-          <div id="cam-sensor" class="camera-pair">
+          <div id="cam-fov-line" class="camera-pair"><label>视场角 FOV · °<input type="number" id="cam-fov" min=".001" max="179.999" step=".1"></label><label>测量方向<select id="cam-fov-axis"><option value="H">水平</option><option value="V">垂直</option></select></label></div><div id="cam-sensor" class="camera-pair">
             <label>传感器宽 · mm<input type="number" id="cam-width" step="1" min=".01"></label>
             <label>传感器高 · mm<input type="number" id="cam-height" step="1" min=".01"></label>
           </div>
@@ -329,7 +349,7 @@
           </svg>
           梳毛
         </button>
-        <span id="brush-tip">点击切换，或按住 Shift 拖动</span>
+        <span id="brush-tip">开启后，圆圈内拖动梳理</span>
       </div>
     </section>
 

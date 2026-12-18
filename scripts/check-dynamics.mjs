@@ -6,7 +6,7 @@ import {makeFixture,checker} from '../tests/fixture.mjs';
 
 // Count pixels from the actual rendered canvas, not just enabled UI controls.
 // The synthetic checker is orange/teal. Its strand starts magenta and ends green.
-async function countInk(data){
+export async function countInk(data){
  const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0));
  const image=await createImageBitmap(new Blob([bytes],{type:'image/png'}));
  const ctx=new OffscreenCanvas(image.width,image.height).getContext('2d');
@@ -129,15 +129,16 @@ export async function checkDynamics({ask,js,wait,file,rootNode,temp,shot}){
  await set('sim-strength',0);await mouse(true);
  const muted=await tip();
  assert.ok(muted<1e-6);
- await set('sim-strength',200);await mouse(true);
+ await set('sim-strength',200);await mouse(true);assert.equal(Number((await state()).brushes||0),0,'unarmed Shift-drag never brushes');await click('front');await click('sim-brush');await mouse(false);
+ const ring=await js("(()=>{const r=document.querySelector('.scene-pane .brush-ring'),c=document.querySelector('#view');return [r.hidden,r.getBoundingClientRect().width,c.getBoundingClientRect().height]})()");assert.ok(!ring[0]&&ring[1]>40&&Math.abs(ring[1]-.32*ring[2])<4,'armed circle matches brush footprint');
  const strong=await tip();
- assert.ok(strong>1e-4&&Number((await state()).brushes)>0,'Shift + drag bends at full strength');
+ assert.ok(strong>1e-4&&Number((await state()).brushes)>0,'armed brush bends at full strength');
  await click('sim-enable');await click('sim-enable');await click('sim-brush');
  await mouse(false);
  const regular=await tip();
  assert.ok(regular>1e-4&&Number((await state()).brushes)>0,'brush button + plain drag');
  await click('sim-brush');
- assert.equal(await js("document.querySelector('#sim-brush').getAttribute('aria-pressed')"),'false');
+ assert.equal(await js("document.querySelector('#sim-brush').getAttribute('aria-pressed')"),'false');assert.ok(await js("document.querySelector('.scene-pane .brush-ring').hidden"));
  await click('sim-enable');await click('sim-enable');await click('sim-brush');
  await ask('Emulation.setDeviceMetricsOverride',{width:390,height:850,deviceScaleFactor:1,mobile:true});
  await ask('Emulation.setTouchEmulationEnabled',{enabled:true,maxTouchPoints:1});
@@ -158,8 +159,20 @@ export async function checkDynamics({ask,js,wait,file,rootNode,temp,shot}){
  const readBend=async name=>{
   await set('clip',2,'change');await set('time',0);
   await click('play');
-  await until("+document.querySelector('#time').value>=.33",'play actual translation');
-  const rendered=await ink(),metric=await state();
+  // Sample the solver during the moving section, before a slow screenshot can
+  // advance this clip onto its stationary plateau at t=.5. Keep the original
+  // motion/tip thresholds and independently verify actual rendered pixels.
+  const metric=await js(`new Promise((resolve,reject)=>{
+    let best=null;const start=performance.now(),sample=()=>{
+      const t=Number(document.querySelector('#time').value);
+      const current={...document.querySelector('#sim-info').dataset};
+      if(t>=.08&&t<.5&&(!best||+current.tip>+best.tip))best=current;
+      if(t>=.30&&best)return resolve(best);
+      if(performance.now()-start>3500)return reject(Error('no moving frames sampled'));
+      requestAnimationFrame(sample);
+    };sample();
+  })`);
+  const rendered=await ink();
   assert.ok(rendered.magenta>20&&rendered.green>20,'single texture must remain visible');
   await shot(name);
   await click('play');await frame();

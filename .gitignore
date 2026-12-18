@@ -54,3 +54,6 @@ coverage/
 *.[lL][oO][gG]
 *.[bB][aA][kK]
 *.[tT][mM][pP]
+
+# Only the reproducible, allow-listed companion installer is publishable.
+!/downloads/strandlight-baker-0.1.0.zip

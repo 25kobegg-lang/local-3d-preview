@@ -1,0 +1,8 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>StrandLight 配套插件 · Fiberbench</title></head>
+<body><main><h1>在 Blender 烘焙，在 Fiberbench 预览</h1><p>StrandLight Baker 0.1.0 · 静态四点毛发 · Windows Blender 4.4.3 / 5.2.1 已测</p>
+<ol><li><a href="/downloads/strandlight-baker-0.1.0.zip" download>下载安装 ZIP</a>。无需解压。在 Blender 打开「编辑 → 偏好设置 → 插件」，右上菜单选「从磁盘安装」，选择这个 ZIP 并启用 StrandLight。</li>
+<li>将鼠标放在 Blender 的 3D 视图，按 N，打开「毛发烘焙」。选择毛发源，点「检查四点结构与容量」。每根必须恰有四个点；只有确认根尖方向后才选择相应的根端规则。</li>
+<li>指定底色或选择真实逐点 UV 与源贴图。设置灯光、遮挡与输出文件夹，默认使用单张 512 色图。点击「烘焙并导出条纹图 + GLB」。默认 KTX2 需要本机 Node.js；无损 PNG 不需要。</li>
+<li><a href="/">返回工作台</a>，点击「打开本地模型」，选择新导出的 GLB。切换正、侧视图观察毛发，不用再次载入贴图。</li></ol>
+<p><strong>只导出当前帧毛发。</strong> 不含身体、骨架和动画，也不能反推出缺失的原 UV。素材无需上传。完整中文手册在安装包的 GUIDE.md。</p></main></body></html>
