@@ -75,21 +75,23 @@ export async function createRenderer(canvas,{onError=()=>{},editorCanvas=null}={
   const resources=[];
   try{
    const imgs=new Map(),matBinds=new Map();
-   let decodedTextures=0,ktxTextures=0,textureFallback=0;
+   let decodedTextures=0,ktxTextures=0,ktx1Textures=0,textureFallback=0;const textureIssues=[];
    async function getImage(index){
     if(index===undefined||index<0)return null;
     if(!imgs.has(index)){
      let tex=null;
-     try{tex=await bitmap(model.images[index]);resources.push(tex);decodedTextures++;if(model.images[index].ktx)ktxTextures++;}
-     catch{textureFallback++;}
+     try{tex=await bitmap(model.images[index]);resources.push(tex);decodedTextures++;if(model.images[index].ktx)ktxTextures++;if(model.images[index].mime==='image/ktx')ktx1Textures++;}
+     catch(e){textureFallback++;if(model.images[index]?.mime==='image/ktx'&&textureIssues.length<8)textureIssues.push('图像 '+index+'：'+(e.message.startsWith('KTX1')?e.message:'KTX1 解码失败'));}
      imgs.set(index,tex);
     }
     return imgs.get(index);
    }
-   for(const id of new Set(model.primitives.filter(x=>x.topology==='triangles').map(x=>x.material))){
-    const m=model.materials[id];let tx=blank;
-    tx=(await getImage(m.image))??(await getImage(m.fallbackImage))??blank;
-    matBinds.set(id,materialGroup(m,tx,resources));
+   for(const p of model.primitives){
+    if(p.topology!=='triangles')continue;
+    const key=p.material+':'+!!p.uv;if(matBinds.has(key))continue;
+    const m=model.materials[p.material];
+    const tx=p.uv?((await getImage(m.image))??(await getImage(m.fallbackImage))??blank):blank;
+    matBinds.set(key,materialGroup(m,tx,resources));
    }
    const posed=poseScene(model),b=bounds(posed),records=[];
    const store=(a,usage,label)=>{
@@ -104,7 +106,7 @@ export async function createRenderer(canvas,{onError=()=>{},editorCanvas=null}={
      const {vertices,indices}=packBatch(batch,posed,model.materials);
      const v=store(vertices,GPUBufferUsage.VERTEX,'mesh vertex data');
      const ix=store(indices,GPUBufferUsage.INDEX,'mesh indices');
-     records.push({batch,topology,v,ix,len:indices.length,bind:matBinds.get(material),scratch:vertices});
+     records.push({batch,topology,v,ix,len:indices.length,bind:matBinds.get(material+':'+!!posed[batch.ids[0]].uv),scratch:vertices});
      continue;
     }
     const m=model.materials[material];
@@ -112,7 +114,7 @@ export async function createRenderer(canvas,{onError=()=>{},editorCanvas=null}={
     const v=store(positions,GPUBufferUsage.STORAGE,'line positions');
     const attr=store(attributes,GPUBufferUsage.STORAGE,'line colors and UV');
     const ix=store(indices,GPUBufferUsage.STORAGE,'line indices');
-    const mode=store(new Float32Array([+hasUV,m.alpha==='MASK'?2:m.alpha==='BLEND'?1:0,m.cut??.5,0]),GPUBufferUsage.UNIFORM,'line sampling');
+    const mode=store(new Float32Array([+hasUV,m.alpha==='MASK'?2:m.alpha==='BLEND'?1:0,m.cut??.5,m.unlit?1:0]),GPUBufferUsage.UNIFORM,'line sampling');
     const sampler=imageSampler(m.sampler);
     const tx=hasUV?((await getImage(m.image))??(await getImage(m.fallbackImage))):null;
     totalLines+=batch.count/2;
@@ -151,7 +153,7 @@ export async function createRenderer(canvas,{onError=()=>{},editorCanvas=null}={
     replacement?.destroy();replacement=next;revision++;
     return {width:src.width,height:src.height};
    }
-   return {model,bounds:b,records,textureStats:{decodedTextures,ktxTextures,textureFallback,totalLines,uvLines,texturedLines},
+   return {model,bounds:b,records,textureStats:{decodedTextures,ktxTextures,ktx1Textures,textureIssues,textureFallback,totalLines,uvLines,texturedLines},
     get revision(){return revision;},get hasReplacement(){return replacement!==null;},replaceLines,restoreLines,
     setFollow:enabled=>{
      follow=!!enabled;revision++;

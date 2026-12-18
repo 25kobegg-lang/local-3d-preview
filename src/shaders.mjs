@@ -117,7 +117,7 @@ struct HairOut{@location(0) weighted:vec4f,@location(1) coverage:vec4f};
  let dotH=dot(o.direction,normalize(L+eye));
  let softSheen=pow(max(0.,1.-dotH*dotH),1.7);
  let depth=o.distanceShade;
- let lit=.52+(.35*softSheen+.27*(1.-depth))*C.screen.w;
+ let lit=select(.52+(.35*softSheen+.27*(1.-depth))*C.screen.w,1.,LineMode.w>.5);
  // Constant normalization leaves the weighted mean unchanged and reduces FP16 overflow.
  let mass=ink*exp(-11.*depth);
  return HairOut(vec4f(o.pigment.rgb*lit*mass,mass),vec4f(ink));

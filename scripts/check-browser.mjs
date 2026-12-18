@@ -7,6 +7,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { checkDynamics } from './check-dynamics.mjs';
+import {ktx1,pairFixture} from '../tests/ktx1-fixtures.mjs';
 import { sample } from '../tests/ktx-fixtures.mjs';
 import { makeFixture, checker, asciiFBX, asciiOBJ, asciiSTL } from '../tests/fixture.mjs';
 
@@ -173,11 +174,14 @@ try {
  const glb=makeFixture({bufferUri:'parts.bin'}),size=glb.readUint32LE(12);
  const ktx='basis-etc1s.glb';
  const comparisons=new Set();
+ const ktx1GPU={};
  const cases=[
   [[ktx,makeFixture({texture:sample('etc1s'),basis:true})]],
   [['basis-uastc.glb',makeFixture({texture:sample('uastc'),basis:true})]],
   [['basis-broken.glb',makeFixture({texture:Uint8Array.of(0,1,2,3),basis:true,backup:true})]],
   [['KTX1-unrecognized.glb',makeFixture({texture:Uint8Array.of(171,75,84,88,32,49,49,187,13,10,26,10),mime:'image/ktx'})]],
+  [['synthetic-four-point.glb',pairFixture({emissive:true})]],
+  [['synthetic-bc1.glb',makeFixture({texture:ktx1({w:4,h:4,type:0,fmt:0,base:0x1907,gl:0x8c4c,payload:[0,248,0,0,0,0,0,0]})})]],
   [['small.gltf',glb.subarray(20,20+size)],['parts.bin',glb.subarray(28+size)]],
   [['triangle.fbx',asciiFBX]],[['triangle.stl',asciiSTL]],
   [['triangle.obj',asciiOBJ],['color.mtl','newmtl A\nmap_Kd check.png'],['check.png',checker()]],
@@ -205,6 +209,22 @@ try {
    assert.equal(got.tex,'0');
    assert.match(await js("document.querySelector('#notices').textContent"),/图像格式不支持/);
    assert.ok(!comparisons.has(await shot(null,true)));
+  }
+  if(primary==='synthetic-four-point.glb'){
+   assert.equal(got.lines,'6');assert.equal(got.tex,'1（KTX1 1）');
+   assert.ok(await js("!document.querySelector('#hair-replace').disabled && !document.querySelector('#sim-enable').disabled"));
+   assert.match(await js("document.querySelector('#notices').textContent"),/四点/);
+   await shot('Fiberbench_KTX1_Lines.png');
+  }
+  if(primary==='synthetic-bc1.glb'){
+   const probes=[['BC1',0x8c4c,0x1907,[0,248,0,0,0,0,0,0]],['ETC2',0x9275,0x1907,Array(8).fill(0)],['ASTC',0x93d0,0x1908,[252,253,255,255,255,255,255,255,255,255,0,0,0,0,255,255]]];
+   for(const [kind,gl,base,payload] of probes){
+    const bytes=ktx1({type:0,fmt:0,base,gl,w:4,h:4,payload});
+    const r=await js(`(async()=>{const {readKtx1,decodeKtx1Pixels}=await import('/src/ktx1.mjs'),bytes=Uint8Array.from(${JSON.stringify([...bytes])});try{const a=decodeKtx1Pixels({bytes,ktx:readKtx1(bytes)});return {rgba:[...a.slice(0,4)],size:a.length};}catch(e){return {error:e.message};}})()`);
+    if(r.error)assert.match(r.error,/KTX1 不支持：/);else{assert.equal(r.size,64);assert.deepEqual(r.rgba,kind==='ETC2'?[2,2,2,255]:[255,0,0,255]);}
+    ktx1GPU[kind]=r;
+   }
+   assert.equal(got.tex,ktx1GPU.BC1.error?'0':'1（KTX1 1）');
   }
   if(primary==='triangle.obj'){
    assert.equal(got.tex,'1');
@@ -270,7 +290,7 @@ try {
   }
   assert.ok(requests.slice(since).every(r=>r.url===url||r.url===origin+'/favicon.ico'));
  }
- const report={adapter,dynamics,controls,diagnostic,verifiedFiles:cases.map(g=>g[0][0]),widthChanged,leftChanged,orbitChanged,skinChanged,playChanged,stats,localRequests:appRequests.filter(u=>u.startsWith(origin+'/')).map(u=>u.slice(origin.length)),ktx2CanvasDiffersFromNoTexture:comparisons.size>0,externalAppRequestCount:0,externalImageBlocked:true,cspBlocked,persistence,narrow,exceptions};
+ const report={adapter,ktx1GPU,dynamics,controls,diagnostic,verifiedFiles:cases.map(g=>g[0][0]),widthChanged,leftChanged,orbitChanged,skinChanged,playChanged,stats,localRequests:appRequests.filter(u=>u.startsWith(origin+'/')).map(u=>u.slice(origin.length)),ktx2CanvasDiffersFromNoTexture:comparisons.size>0,externalAppRequestCount:0,externalImageBlocked:true,cspBlocked,persistence,narrow,exceptions};
  assert.deepEqual(exceptions,[]);
  await fs.writeFile(path.join(artifacts,'Fiberbench_Browser_QA.json'),JSON.stringify(report,null,2)+'\n');
  console.log(JSON.stringify(report,null,2));await ask('Browser.close').catch(()=>{});

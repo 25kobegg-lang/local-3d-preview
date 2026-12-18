@@ -4,6 +4,8 @@
 
 **离线工作台 + Blender 配套插件。** [下载 StrandLight 安装包](downloads/strandlight-baker-0.1.0.zip) · [插件使用说明](blender/strandlight_baker/GUIDE.md)。 · [本地适配说明](docs/ADAPTERS.md) · [第三方许可](docs/THIRD_PARTY.md)
 
+[线状毛发、原始 UV 和 KTX1 本机验收](docs/Hair-Texture-Import.md) · Windows 无命令行窗口启动：双击 `Start-Fiberbench-Quiet.vbs`。
+
 ## 第一次使用
 
 准备一台装有 **[Node.js](https://nodejs.org/) 22 或更高版本** 和 **Chrome 或 Edge** 的电脑。浏览器需支持 WebGPU 并开启硬件加速。环境就绪后可以离线使用。

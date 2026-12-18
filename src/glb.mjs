@@ -1,3 +1,5 @@
+import {collapsedFourPointStrips} from './ribbon-lines.mjs';
+import {readKtx1} from './ktx1.mjs';
 import {imageFormat,readKtx2} from './ktx-info.mjs';
 import {I,mul,trs,slerp,normalMatrix,unit} from './math.mjs';
 
@@ -193,15 +195,16 @@ export function parseDocument({j,b},{hairAdapters={},allowStripRestart=false}={}
    try{bytes=getView(o?.bufferView).bytes;}catch{skippedImages++;return null;}
   }
   const mime=imageFormat(bytes);
-  if(!['image/png','image/jpeg','image/ktx2'].includes(mime)){
+  if(!['image/png','image/jpeg','image/ktx','image/ktx2'].includes(mime)){
    skippedImages++;return null;
   }
   let width,height,ktx;
   try{
-   if(mime==='image/ktx2'){ktx=readKtx2(bytes);({width,height}=ktx);}
+   if(mime==='image/ktx'||mime==='image/ktx2'){ktx=mime==='image/ktx'?readKtx1(bytes):readKtx2(bytes);({width,height}=ktx);}
    else [width,height]=imageDimensions(bytes,mime);
-  }catch{
-   if(mime==='image/ktx2')warnings.add('存在不受支持或无效的 KTX2 纹理，未应用到预览。');
+  }catch(err){
+   if(mime==='image/ktx')warnings.add('图像 '+i+'：'+err.message+'；图像格式不支持或数据无效，未应用此纹理。');
+   else if(mime==='image/ktx2')warnings.add('存在不受支持或无效的 KTX2 纹理，未应用到预览。');
    else skippedImages++;
    return null;
   }
@@ -216,9 +219,12 @@ export function parseDocument({j,b},{hairAdapters={},allowStripRestart=false}={}
  const samplers=list(j.samplers,8192,'samplers'),textures=list(j.textures,8192,'textures');
  const materials=list(j.materials,16384,'materials').map(o=>{
   let p=o.pbrMetallicRoughness??{},image=-1,fallbackImage=-1,sampler={},alpha=o.alphaMode??'OPAQUE';
-  if(p.baseColorTexture){
-   if((p.baseColorTexture.texCoord??0)!==0)warnings.add('仅 TEXCOORD_0 用于底色纹理。');
-   const t=slot(textures,p.baseColorTexture.index,'纹理');
+  const emission=vec(o.emissiveFactor,3,[0,0,0]).map(clamp01);
+  const baked=!p.baseColorTexture&&!o.extensions?.KHR_materials_unlit&&!!o.emissiveTexture&&emission.some(v=>v>0);
+  const info=p.baseColorTexture??(baked?o.emissiveTexture:null),texCoord=info?.texCoord??0;
+  if(!int(texCoord,255))E('纹理 UV 集编号无效。');
+  if(info){
+   const t=slot(textures,info.index,'纹理');
    const alternate=int(t?.source,images.length-1)&&images[t.source]?t.source:-1;
    const compressed=t?.extensions?.KHR_texture_basisu?.source;
    if(int(compressed,images.length-1)&&images[compressed]?.mime==='image/ktx2'){
@@ -227,9 +233,13 @@ export function parseDocument({j,b},{hairAdapters={},allowStripRestart=false}={}
    if(image<0)warnings.add('有底色贴图不可用；对应表面仍可用材质本色预览。');
    if(t.sampler!==undefined)sampler=slot(samplers,t.sampler,'采样器');
   }
-  if(p.metallicRoughnessTexture||o.normalTexture||o.occlusionTexture||o.emissiveTexture)warnings.add('此预览重点是底色与毛发；法线、金属粗糙、AO、发光纹理不渲染。');
+  if(info?.extensions?.KHR_texture_transform){image=-1;fallbackImage=-1;warnings.add('贴图包含未实现的 UV 变换，未使用错误坐标采样。');}
+  if(baked)warnings.add('没有底色贴图；已用材质明确引用的自发光纹理作烘焙颜色预览。');
+  if(p.metallicRoughnessTexture||o.normalTexture||o.occlusionTexture||o.emissiveTexture&&!baked)warnings.add('此预览重点是底色与毛发；法线、金属粗糙、AO、发光纹理不渲染。');
   if(alpha==='BLEND')warnings.add('BLEND 材质在此版本近似按 0.5 阈值显示。');
-  return {factor:vec(p.baseColorFactor,4,[1,1,1,1]).map(clamp01),image,fallbackImage,sampler,unlit:!!o.extensions?.KHR_materials_unlit,rough:matscale(p.roughnessFactor,1),metal:matscale(p.metallicFactor,1),alpha,cut:matscale(o.alphaCutoff,.5)};
+  const factor=vec(p.baseColorFactor,4,[1,1,1,1]).map(clamp01);
+  if(baked)factor.splice(0,3,...emission);
+  return {factor,image,fallbackImage,texCoord,sampler,unlit:baked||!!o.extensions?.KHR_materials_unlit,rough:matscale(p.roughnessFactor,1),metal:matscale(p.metallicFactor,1),alpha,cut:matscale(o.alphaCutoff,.5)};
  });
  const defaultMat=materials.length;
  materials.push({factor:[.68,.71,.77,1],image:-1,sampler:{},rough:.6,metal:0,alpha:'OPAQUE',unlit:false,cut:.5});
@@ -276,7 +286,9 @@ export function parseDocument({j,b},{hairAdapters={},allowStripRestart=false}={}
   numIndex+=indices.length;restartedStrips||=restarted;
   if(!indices.length)return;
   const normal=a.NORMAL!==undefined?acc(a.NORMAL,'VEC3'):mode==='triangles'?derivedNormals(pos,indices):null;
-  const uv=a.TEXCOORD_0!==undefined?acc(a.TEXCOORD_0,'VEC2'):null;
+  const material=o.material??defaultMat,mat=slot(materials,material,'材质'),key='TEXCOORD_'+(mat.texCoord??0);
+  const uv=a[key]!==undefined?acc(a[key],'VEC2'):null;
+  if(mat.image>=0&&!uv)warnings.add('材质 '+material+' 的贴图缺少 '+key+' 原始 UV；未重排或生成坐标。');
   let color=null,cn=0;if(a.COLOR_0!==undefined){const g=slot(accDefs,a.COLOR_0,'顶点颜色');if(g.type!=='VEC3'&&g.type!=='VEC4')E('顶点颜色维度无效。');cn=TYPES[g.type];color=acc(a.COLOR_0,g.type);}
   for(const [v,c] of [[normal,3],[uv,2],[color,cn]])if(v&&v.length!==n*c)E('网格属性长度不一致。');
   let joints=null,weights=null,extra=null;
@@ -293,8 +305,13 @@ export function parseDocument({j,b},{hairAdapters={},allowStripRestart=false}={}
    }
    if(a.JOINTS_3!==undefined||a.WEIGHTS_3!==undefined)warnings.add('每顶点只应用前 3 组（12 个）蒙皮权重。');
   }
-  const material=o.material??defaultMat;slot(materials,material,'材质');
-  primitives.push({topology:mode,node:ni,skin:si,pos,normal,uv,color,colorComponents:cn,indices,material,joints,weights,extra});
+  const original={topology:mode,node:ni,skin:si,pos,normal,uv,color,colorComponents:cn,indices,material,joints,weights,extra};
+  // Never guess from vertex count alone. This path is local GLB preview only.
+  const candidate=tag===5&&restarted&&!o.targets?.length&&!Object.keys(o.extensions??{}).length;
+  const recovered=candidate?collapsedFourPointStrips(original,raw,INDEX_MAX[component]):null;
+  if(recovered)warnings.add('零宽三角带的左右顶点和采样属性完全一致；本机按四点线束显示，未改写源文件。');
+  else if(candidate)warnings.add('检测到分段三角带；不满足四对重合顶点和相同属性，保留三角网格，不推测毛发。');
+  primitives.push(recovered??original);
  };
  for(const ni of active){const v=nodes[ni];if(v.mesh!==undefined)for(const o of list(slot(meshes,v.mesh,'网格').primitives,MAX_PARTS,'meshes['+v.mesh+'].primitives'))parsePrimitive(o,ni,v.skin);}
  const meta=j.extras?.fiberbenchHair;
@@ -328,7 +345,7 @@ export function parseDocument({j,b},{hairAdapters={},allowStripRestart=false}={}
   const base=skins.length?'读到骨架，但没有可显示的标准三角网格或线段。':'没有可显示的标准三角网格或线段。';
   E(base+'请核对默认场景是否引用网格，或用本机结构检查查看。');
  }
- if(!primitives.some(x=>x.topology==='lines'))warnings.add('没有标准线原语；将只预览网格。');
+ if(!primitives.some(x=>x.topology==='lines'))warnings.add('当前场景没有可绘制线段。普通网格、点和未说明的扩展不会按顶点数量猜成毛发。');
  const notes=[...warnings];
  if(restartedStrips)notes.unshift('检测到非标准条带分隔符；已在本机分段预览，未改写源文件。');
  return {nodes,parents,order,primitives,materials,images,skins,clips,warnings:notes};

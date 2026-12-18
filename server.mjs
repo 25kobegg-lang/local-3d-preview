@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 
 const root=path.dirname(fileURLToPath(import.meta.url)),host='127.0.0.1';
 const launch = process.argv[2] === '--open';
+const quiet = launch && process.argv[3] === '--quiet';
 // Let the OS allocate an unused loopback port atomically in double-click mode.
 const p=launch ? 0 : Number(process.env.FIBERBENCH_PORT ?? process.argv[2] ?? 8765);
 if(!launch && (!Number.isInteger(p)||p<1024||p>65535)){
@@ -17,7 +18,7 @@ const addonZip='/downloads/strandlight-baker-0.1.0.zip';
 const allowed=new Map([
  [addonZip,'application/zip'],['/strandlight.html','text/html; charset=utf-8'],
  ['/index.html','text/html; charset=utf-8'],['/diagnostics.html','text/html; charset=utf-8'],['/styles.css','text/css; charset=utf-8'],
- ...['app','camera','camera-stage','view-controls','math','glb','demo','render','shaders','batches','import','foreign','parsers','ktx-info','ktx-decode','basis-module','basis-bytes','strand-sim','line-texture',...Array.from({length:7},(_,i)=>'basis-bytes-'+i)].map(s=>['/src/'+s+'.mjs','text/javascript; charset=utf-8'])
+ ...['app','camera','camera-stage','view-controls','math','glb','demo','render','shaders','batches','import','foreign','parsers','ktx-info','ktx-decode','ktx1','ribbon-lines','basis-module','basis-bytes','strand-sim','line-texture',...Array.from({length:7},(_,i)=>'basis-bytes-'+i)].map(s=>['/src/'+s+'.mjs','text/javascript; charset=utf-8'])
 ]);
 const diagnosticCsp=csp.replace("'wasm-unsafe-eval'","'sha256-1ey6fr2FmY/ArII53hIgnMvy6+XxVwWAJSZlR6oLLEg='").replace("style-src 'self'","style-src 'unsafe-inline'");
 const heads={'Content-Security-Policy':csp,'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin','Permissions-Policy':'camera=(), microphone=(), geolocation=(), payment=(), usb=()','Cache-Control':'no-store','X-Frame-Options':'DENY'};
@@ -47,7 +48,12 @@ server.listen(p, host, () => {
   if (!launch) return;
   console.log('若未自动打开，请把上面的网址复制到这台电脑的 Chrome 或 Edge。');
   console.log('请保留此窗口。按 Enter 停止本机服务。');
-  process.stdin.once('data', () => {
+  // A file-browser launch has no terminal. Keep the static host bounded when
+  // idle; the application holds its private model inside its browser tab only.
+  if(quiet){
+    const idle=setTimeout(()=>{server.close();server.closeAllConnections();},2*60*60*1000);
+    idle.unref(); server.on('request',()=>idle.refresh());
+  }else process.stdin.once('data', () => {
     process.stdin.pause();
     server.close();
     server.closeAllConnections();

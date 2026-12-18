@@ -5,7 +5,7 @@ export function drawBatches(posed){
  for(let i=0;i<posed.length;i++){
   const p=posed[i],mesh=p.topology==='triangles';
   // Textured lines share a sampler only when they use the same material.
-  const key=mesh?p.material:p.uv?-(p.material+2):-1;
+  const key=(mesh?'mesh:':'lines:')+(p.uv?'uv:':'no-uv:')+p.material;
   let batch=current.get(key);
   const floats=mesh?p.pos.length*4:p.indices.length*7;
   if(!batch||batch.floats+floats>4_000_000||batch.count+p.indices.length>2_000_000){

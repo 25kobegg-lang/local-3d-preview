@@ -205,8 +205,9 @@ async function show(model,label,id){
  let tri=0,line=0;
  for(const p of model.primitives){if(p.topology==='triangles')tri+=p.indices.length/3;else line+=p.indices.length/2;}
  find('tri-count').textContent=total(tri);find('line-count').textContent=total(line);
- const {decodedTextures,ktxTextures,textureFallback}=built.textureStats;
- find('tex-count').textContent=total(decodedTextures)+(ktxTextures?'（KTX2 '+total(ktxTextures)+'）':'');find('skin-count').textContent=total(model.skins.length);
+ const {decodedTextures,ktxTextures,ktx1Textures,textureIssues,textureFallback}=built.textureStats;
+  const kinds=[ktx1Textures?'KTX1 '+total(ktx1Textures):'',ktxTextures>ktx1Textures?'KTX2 '+total(ktxTextures-ktx1Textures):''].filter(Boolean).join('，');
+ find('tex-count').textContent=total(decodedTextures)+(kinds?'（'+kinds+'）':'');find('skin-count').textContent=total(model.skins.length);
  find('clip-label').textContent='动作（'+model.clips.length+'）';
  find('action-count').textContent=total(model.clips.length);
  find('clip').replaceChildren(...model.clips.map((c,i)=>{
@@ -216,8 +217,8 @@ async function show(model,label,id){
  find('clip').title=find('clip').selectedOptions[0]?.textContent??'';
  followInput.checked=false;pendingPose=false;
  if(model.clips.length)asset.setPose(0,0);
- const hints=textureFallback?[textureFallback+' 张底色图解码失败，已使用备用图或材质底色。',...model.warnings]:model.warnings;
- notices.textContent=hints.slice(0,6).join('\n');notices.hidden=!hints.length;
+ const hints=textureFallback?[...textureIssues,textureFallback+' 张贴图解码失败，已使用备用图或材质底色。',...model.warnings]:model.warnings;
+ notices.textContent=hints.slice(0,24).join('\n');notices.hidden=!hints.length;
  status();setError('');limits();schedule();
 }
 async function openFiles(files=null){
