@@ -81,3 +81,7 @@ src/basis-module.mjs is a modified Emscripten glue module, from the Basis transc
 ## Blender companion
 
 The companion encoder is distinct from the viewer decoder. The pinned upstream files, hashes and notices are in [the add-on vendor directory](../blender/strandlight_baker/vendor/SOURCES.txt).
+
+## tex-decoder 2.0.0
+
+Offline KTX1 software fallback (ASTC, ETC and BCn) under MIT. Pinned npm package tex-decoder@2.0.0, upstream https://github.com/hearhellacopters/tex-decoder, original source references preserved. Three independent ESM source files retained without external imports. License in TEX-DECODER-LICENSE.txt. Integrity sha512-CQg7hbRO7Ur1KMEVJEe9hdfg0WR//ONJK/939IZ3cjo9kj3Upt1K1mA95UoIDP46JqH89EkDrv0qjqQFi0s+5w==.

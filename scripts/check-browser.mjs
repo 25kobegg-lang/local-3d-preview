@@ -182,6 +182,8 @@ try {
   [['KTX1-unrecognized.glb',makeFixture({texture:Uint8Array.of(171,75,84,88,32,49,49,187,13,10,26,10),mime:'image/ktx'})]],
   [['synthetic-four-point.glb',pairFixture({emissive:true})]],
   [['synthetic-bc1.glb',makeFixture({texture:ktx1({w:4,h:4,type:0,fmt:0,base:0x1907,gl:0x8c4c,payload:[0,248,0,0,0,0,0,0]})})]],
+  [['synthetic-etc2.glb',makeFixture({texture:ktx1({w:4,h:4,type:0,fmt:0,base:0x1907,gl:0x9275,payload:Array(8).fill(0)})})]],
+  [['synthetic-astc.glb',makeFixture({texture:ktx1({w:4,h:4,type:0,fmt:0,base:0x1908,gl:0x93d0,payload:[252,253,255,255,255,255,255,255,255,255,0,0,0,0,255,255]})})]],
   [['small.gltf',glb.subarray(20,20+size)],['parts.bin',glb.subarray(28+size)]],
   [['triangle.fbx',asciiFBX]],[['triangle.stl',asciiSTL]],
   [['triangle.obj',asciiOBJ],['color.mtl','newmtl A\nmap_Kd check.png'],['check.png',checker()]],
@@ -224,8 +226,9 @@ try {
     if(r.error)assert.match(r.error,/KTX1 不支持：/);else{assert.equal(r.size,64);assert.deepEqual(r.rgba,kind==='ETC2'?[2,2,2,255]:[255,0,0,255]);}
     ktx1GPU[kind]=r;
    }
-   assert.equal(got.tex,ktx1GPU.BC1.error?'0':'1（KTX1 1）');
+   assert.equal(got.tex,'1（KTX1 1）');
   }
+  if(primary==='synthetic-etc2.glb'||primary==='synthetic-astc.glb'){assert.equal(got.tex,'1（KTX1 1）');assert.ok(await js("!document.querySelector('#copy-import-report').hidden"));}
   if(primary==='triangle.obj'){
    assert.equal(got.tex,'1');
    assert.ok(await js("document.querySelector('#sim-enable').disabled&&document.querySelector('#timeline').hidden&&document.querySelector('#hair-replace').disabled"));

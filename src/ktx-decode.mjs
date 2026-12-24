@@ -1,4 +1,5 @@
 import {decodeKtx1Pixels} from './ktx1.mjs';
+import {decodeKtx1BlockCPU} from './block-decoder.mjs';
 const rgba32=13;
 let basis;
 function convertLinear(v){
@@ -18,7 +19,8 @@ export async function decodeKtx2(x){
  const {width,height,kind,offset,stored,flipX,flipY,linear}=x.ktx;
  const size=width*height*4;
  let pixels;
- if(kind==='ktx1-raw'||kind==='ktx1-block')pixels=decodeKtx1Pixels(x);
+ if(kind==='ktx1-raw')pixels=decodeKtx1Pixels(x);
+ else if(kind==='ktx1-block'){try{pixels=decodeKtx1Pixels(x);}catch(e){pixels=await decodeKtx1BlockCPU(x);}}
  else if(kind==='rgba8')pixels=x.bytes.subarray(offset,offset+stored);
  else{
   basis??=initialize().catch(e=>{basis=null;throw e;});

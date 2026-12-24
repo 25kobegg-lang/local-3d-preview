@@ -1,5 +1,6 @@
 import {createRenderer} from './render.mjs';
 import {importLocal} from './import.mjs';
+import {describeImport} from './glb.mjs';
 import {synthetic} from './demo.mjs';
 import {createMotionTimeline,viewBrush} from './strand-sim.mjs';
 import {installCameraPanel,installPanelGrips} from './view-controls.mjs';
@@ -32,10 +33,11 @@ function resetMotionPose(refreshClip=false){
  if(refreshClip)motionTimeline=createMotionTimeline(activeModel,clip);
  if(simState)simForce=true;
 }
+const actionIndices=model=>model?.actionClipIndices??model?.clips.map((_,i)=>i)??[];
 function motionStatus(){
  inertiaInput.disabled=!simState||!motionTimeline.animated;
  const hint=!simState?'播放动作时，发梢受惯性影响，不必先梳毛。':
-  !activeModel?.clips.length?'文件没有动作；重力和梳毛仍可用。':
+  !actionIndices(activeModel).length?'文件没有动作；重力和梳毛仍可用。':
   !motionTimeline.animated?'当前动作没有控制这些线段或骨骼；重力和梳毛仍可用。':
   +inertiaInput.value===0?'动作惯性已调到 0%；重力和梳毛不受影响。':
   !playing?'播放动作即可观察发梢滞后和回弹。':
@@ -159,7 +161,7 @@ function limits(){
  frameStart=0;
  find('fps').textContent=playing?'统计中…':'未播放';
  const c=activeModel?.clips[clip];
- find('timeline').hidden=!activeModel?.clips.length;
+ find('timeline').hidden=!actionIndices(activeModel).length;
  scrub.max=String(c?.duration??0);
  syncTime();
  const playBtn=find('play'),playLabel=playBtn.querySelector('.play-label');
@@ -187,7 +189,7 @@ function clear(){
  asset?.release();asset=null;activeModel=null;lastMs=0;time=0;hideSimulation();
  cameraPanel.reset();viewports.reset();setPanMode(false);find('object-meshes').replaceChildren();state.pan=[0,0,0];find('spin').setAttribute('aria-pressed','false');renderer?.clear();
  loadedName='尚未加载';drag=null;clip=0;find('clip').replaceChildren();
- notices.textContent='';sayView('初始视角');status();
+ find('copy-import-report').hidden=true;find('import-report').hidden=true;find('import-report').value='';notices.textContent='';sayView('初始视角');status();
  for(const id of ['tri-count','line-count','tex-count','skin-count','action-count'])find(id).textContent='—';
  notices.hidden=true;setError('');limits();
 }
@@ -197,7 +199,7 @@ async function show(model,label,id){
  if(!renderer)throw Error(gpuError||'WebGPU 未就绪，无法绘制。');
  const built=await renderer.scene(model);
  if(id!==handle){built.release();return;}
- asset?.release();asset=built;activeModel=model;hideSimulation();time=0;clip=0;playing=false;spinning=false;lastMs=0;
+ asset?.release();asset=built;activeModel=model;hideSimulation();time=0;clip=actionIndices(model)[0]??-1;playing=false;spinning=false;lastMs=0;
  cameraPanel.reset();viewports.reset();setPanMode(false);state.angle=.26;state.tilt=.12;state.zoom=1;state.pan=[0,0,0];
  find('spin').setAttribute('aria-pressed','false');sayView('初始视角');
  loadedName=label;
@@ -208,19 +210,21 @@ async function show(model,label,id){
  const {decodedTextures,ktxTextures,ktx1Textures,textureIssues,textureFallback}=built.textureStats;
   const kinds=[ktx1Textures?'KTX1 '+total(ktx1Textures):'',ktxTextures>ktx1Textures?'KTX2 '+total(ktxTextures-ktx1Textures):''].filter(Boolean).join('，');
  find('tex-count').textContent=total(decodedTextures)+(kinds?'（'+kinds+'）':'');find('skin-count').textContent=total(model.skins.length);
- find('clip-label').textContent='动作（'+model.clips.length+'）';
- find('action-count').textContent=total(model.clips.length);
- find('clip').replaceChildren(...model.clips.map((c,i)=>{
+ const offered=actionIndices(model);
+ find('clip-label').textContent='动作（'+offered.length+'）';
+ find('action-count').textContent=total(offered.length);
+ find('clip').replaceChildren(...offered.map(i=>{const c=model.clips[i];
   const o=document.createElement('option');o.value=String(i);
   o.textContent=c.name?.trim()||'动作 '+(i+1);return o;
  }));
  find('clip').title=find('clip').selectedOptions[0]?.textContent??'';
  followInput.checked=false;pendingPose=false;
- if(model.clips.length)asset.setPose(0,0);
+ if(clip>=0)asset.setPose(clip,0);
  const hints=textureFallback?[...textureIssues,textureFallback+' 张贴图解码失败，已使用备用图或材质底色。',...model.warnings]:model.warnings;
- notices.textContent=hints.slice(0,24).join('\n');notices.hidden=!hints.length;
+ notices.textContent=hints.slice(0,24).join('\n');notices.hidden=!hints.length;find('copy-import-report').hidden=false;find('import-report').hidden=true;
  status();setError('');limits();schedule();
 }
+find('copy-import-report').onclick=async()=>{if(!activeModel||!asset)return;const raw=JSON.stringify(describeImport(activeModel,asset.textureStats.imageResults),null,2);const area=find('import-report');area.value=raw;try{await navigator.clipboard.writeText(raw);find('copy-import-report').textContent='已复制匿名诊断';}catch{area.hidden=false;area.focus();area.select();}};
 async function openFiles(files=null){
  const id=++handle;
  setError('');status(true);

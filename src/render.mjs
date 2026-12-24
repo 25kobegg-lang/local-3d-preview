@@ -153,7 +153,7 @@ export async function createRenderer(canvas,{onError=()=>{},editorCanvas=null}={
     replacement?.destroy();replacement=next;revision++;
     return {width:src.width,height:src.height};
    }
-   return {model,bounds:b,records,textureStats:{decodedTextures,ktxTextures,ktx1Textures,textureIssues,textureFallback,totalLines,uvLines,texturedLines},
+   return {model,bounds:b,records,textureStats:{imageResults:[...imgs].map(([index,tx])=>({index,status:tx?'decoded':'failed'})),decodedTextures,ktxTextures,ktx1Textures,textureIssues,textureFallback,totalLines,uvLines,texturedLines},
     get revision(){return revision;},get hasReplacement(){return replacement!==null;},replaceLines,restoreLines,
     setFollow:enabled=>{
      follow=!!enabled;revision++;

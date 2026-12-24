@@ -1,4 +1,4 @@
-# Fiberbench 0.6.0 · 三维与毛发预览
+# Fiberbench 0.6.1 试用版 · 三维与毛发预览
 
 在同一个 WebGPU 视窗里查看模型和贴图，切换动作，试着梳理毛发。文件在浏览器内处理，无需账户、上传或安装 npm 依赖。
 
@@ -59,7 +59,7 @@ node server.mjs --open
 | STL | 无 | 二进制或 ASCII 静态三角面 |
 
 - 附件只按所选文件的基本文件名匹配，忽略大小写和目录；同名冲突时请先改名并更新引用。不会尝试读取原始路径、下载远程资源或遍历本机目录。
-- KTX2 底色支持标准 KHR_texture_basisu 的 ETC1S、UASTC LDR（含 Zstandard），以及未超级压缩的二维 RGBA8。离线用 Basis Universal 将第 0 级转为 RGBA8，保留 alpha，不要求 GPU 原生压缩支持；不支持 KTX1、其他 KTX2 GPU 编码、阵列、立方纹理、HDR 或厂商私有纹理。无法读取的纹理会跳过，并在页面显示提示；优先用提供的备用图片，再用材质本色。贴图降级不会制造缺失几何。
+- KTX2 底色支持标准 KHR_texture_basisu 的 ETC1S、UASTC LDR（含 Zstandard），以及未超级压缩的二维 RGBA8。离线用 Basis Universal 将第 0 级转为 RGBA8，保留 alpha，不要求 GPU 原生压缩支持；KTX1 另由离线解码器处理；不支持其他 KTX2 GPU 编码、阵列、立方纹理、HDR 或厂商私有纹理。无法读取的纹理会跳过，并在页面显示提示；优先用提供的备用图片，再用材质本色。贴图降级不会制造缺失几何。
 - 标准 glTF 支持 TRIANGLES、三角带/扇、LINES、LINE_STRIP、LINE_LOOP。节点位移、旋转、缩放支持 LINEAR、STEP、CUBICSPLINE 插值。蒙皮读取从 `JOINTS_0` / `WEIGHTS_0` 起连续配对的前三组数据，每个顶点最多 12 个权重。
 - 本机 GLB 预览可兼容一类非标准条带：普通无压缩 LINE_STRIP 或 TRIANGLE_STRIP 的最大无符号索引作为分隔符，且所有实际顶点索引合法、至少两段、每段足够绘制。工作台只在内存中按段展开，保持顶点、UV、蒙皮和三角面朝向；不会跳过其他越界值，也不会猜测缺失的 UV。结构检查仍报告原文件索引，不会把这类文件标记成标准格式。
 - **能显示线不一定能仿真。** 仿真面向无分支、未闭合的独立线链，按线序确定毛根，支持每根四点的线链。总计超过 25 万个线顶点时不启用仿真。不做碰撞，不从三角网格自动生成毛发。标准毛发贴图需要线上的 `TEXCOORD_0`；私有贴图寻址和几何压缩需要另行适配。
@@ -101,3 +101,11 @@ KTX2 参考 [Khronos KTX 2.0](https://registry.khronos.org/KTX/specs/2.0/ktxspec
     node /path/to/local-3d-preview/scripts/build-basis.mjs
 
 配套插件：[源码](blender/strandlight_baker/) · [中文手册](blender/strandlight_baker/GUIDE.md)。开发者可用 Python 3.8+ 运行 `python scripts/package-strandlight.py --check` 离线复核 ZIP 是否逐字节匹配源码，去掉 `--check` 可重新生成。
+
+### 0.6.1 试用版 · 导入修复
+- KTX1 ETC1/2、ASTC LDR 与 BC1/2/3 在本机硬件不支持时走内置纯 JS 解码，不依赖在线资源。其他未识别格式仍明确报告。
+- 实际读取标准材质 KHR_texture_transform 的 UV 集、偏移、旋转和缩放；不猜测无 UV 的网格。
+- 动作栏隐藏与网格/部件同名、且全程实际无变化的静态记录；仍保留数据，不删除真实运动轨道。
+- 导入后点击「复制匿名导入诊断」可区分缺 UV、图像解码失败、材质没有引用颜色图与静态动作。不会复制模型、图片、名称或关键帧。
+- Blender 松散边 GLB 合成验证：有材质图但线段无 TEXCOORD_0，无法原样采样。StrandLight Baker 可在静态线束导出中保留 UV，完整带动作线束需由导出器写入 UV 与权重。
+- 90 项单测通过，Windows Chrome WebGPU 合成 ETC2/ASTC/KTX2/线束实测通过；真实自研 GLB 需本机验证。

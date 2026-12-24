@@ -18,7 +18,7 @@ const addonZip='/downloads/strandlight-baker-0.1.0.zip';
 const allowed=new Map([
  [addonZip,'application/zip'],['/strandlight.html','text/html; charset=utf-8'],
  ['/index.html','text/html; charset=utf-8'],['/diagnostics.html','text/html; charset=utf-8'],['/styles.css','text/css; charset=utf-8'],
- ...['app','camera','camera-stage','view-controls','math','glb','demo','render','shaders','batches','import','foreign','parsers','ktx-info','ktx-decode','ktx1','ribbon-lines','basis-module','basis-bytes','strand-sim','line-texture',...Array.from({length:7},(_,i)=>'basis-bytes-'+i)].map(s=>['/src/'+s+'.mjs','text/javascript; charset=utf-8'])
+ ...['app','camera','camera-stage','view-controls','math','glb','demo','render','shaders','batches','import','foreign','parsers','ktx-info','ktx-decode','ktx1','block-decoder','block-astc','block-etc','block-bcn','ribbon-lines','basis-module','basis-bytes','strand-sim','line-texture',...Array.from({length:7},(_,i)=>'basis-bytes-'+i)].map(s=>['/src/'+s+'.mjs','text/javascript; charset=utf-8'])
 ]);
 const diagnosticCsp=csp.replace("'wasm-unsafe-eval'","'sha256-1ey6fr2FmY/ArII53hIgnMvy6+XxVwWAJSZlR6oLLEg='").replace("style-src 'self'","style-src 'unsafe-inline'");
 const heads={'Content-Security-Policy':csp,'Referrer-Policy':'no-referrer','X-Content-Type-Options':'nosniff','Cross-Origin-Resource-Policy':'same-origin','Permissions-Policy':'camera=(), microphone=(), geolocation=(), payment=(), usb=()','Cache-Control':'no-store','X-Frame-Options':'DENY'};
