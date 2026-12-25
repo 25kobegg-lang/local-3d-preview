@@ -45,3 +45,23 @@ test('anonymous binding report distinguishes missing UV from failed image decodi
  assert.ok(!JSON.stringify(r).includes('PRIVATE_MODEL_NAME'));
  assert.ok(!JSON.stringify(r).includes('Synthetic lift'));
 });
+
+test('component-named one-key off-rest pose remains selectable',()=>{
+ const m=parseGLB(makeFixture({modify:(j,f)=>{
+  const a=j.animations[0];a.name=j.nodes[2].name;a.channels[0].target.node=2;
+  a.samplers[0].input=f([0],'SCALAR',1);a.samplers[0].output=f([0,.25,0],'VEC3',1);
+ }}));assert.deepEqual(m.actionClipIndices,[0]);
+});
+test('component-named cubic track with nonzero tangents remains selectable',()=>{
+ const m=parseGLB(makeFixture({modify:(j,f)=>{
+  const a=j.animations[0];a.name=j.nodes[2].name;a.channels[0].target.node=2;
+  a.samplers[0].input=f([0,1],'SCALAR',2);a.samplers[0].output=f([0,0,0,0,0,0,0,1,0,0,-1,0,0,0,0,0,0,0],'VEC3',6);
+  a.samplers[0].interpolation='CUBICSPLINE';
+ }}));assert.deepEqual(m.actionClipIndices,[0]);
+});
+test('component-named clip with unsupported morph channel is not classified as static',()=>{
+ const m=parseGLB(makeFixture({motion:true,modify:j=>{
+  const a=j.animations.at(-1);a.name=j.nodes[2].name;a.channels[0].target.node=2;
+  a.channels.push({sampler:0,target:{node:2,path:'weights'}});
+ }}));assert.ok(m.actionClipIndices.includes(5));
+});

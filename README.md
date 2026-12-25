@@ -105,7 +105,7 @@ KTX2 参考 [Khronos KTX 2.0](https://registry.khronos.org/KTX/specs/2.0/ktxspec
 ### 0.6.1 试用版 · 导入修复
 - KTX1 ETC1/2、ASTC LDR 与 BC1/2/3 在本机硬件不支持时走内置纯 JS 解码，不依赖在线资源。其他未识别格式仍明确报告。
 - 实际读取标准材质 KHR_texture_transform 的 UV 集、偏移、旋转和缩放；不猜测无 UV 的网格。
-- 动作栏隐藏与网格/部件同名、且全程实际无变化的静态记录；仍保留数据，不删除真实运动轨道。
+- 动作栏隐藏与网格/部件同名、且全程保持原始静止姿态的记录；仍保留数据，不删除真实运动轨道。
 - 导入后点击「复制匿名导入诊断」可区分缺 UV、图像解码失败、材质没有引用颜色图与静态动作。不会复制模型、图片、名称或关键帧。
 - Blender 松散边 GLB 合成验证：有材质图但线段无 TEXCOORD_0，无法原样采样。StrandLight Baker 可在静态线束导出中保留 UV，完整带动作线束需由导出器写入 UV 与权重。
-- 90 项单测通过，Windows Chrome WebGPU 合成 ETC2/ASTC/KTX2/线束实测通过；真实自研 GLB 需本机验证。
+- 93 项单测通过，Windows Chrome WebGPU 合成 ETC2/ASTC/KTX2/线束实测通过；真实自研 GLB 需本机验证。

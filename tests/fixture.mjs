@@ -100,7 +100,7 @@ export function makeFixture(opt={}){
   prim.mode=mode;prim.indices=get(source,'SCALAR',source.length,component);
   doc.buffers[0].byteLength=end;
  }
- if(opt.modify)opt.modify(doc);
+ if(opt.modify){const before=end;opt.modify(doc,f);if(end!==before)doc.buffers[0].byteLength=end;}
  let jb=Buffer.from(JSON.stringify(doc)),jp=Buffer.alloc((4-jb.length%4)%4,0x20),bn=Buffer.concat(blocks),header=Buffer.alloc(12),jhead=Buffer.alloc(8),bhead=Buffer.alloc(8);
  header.writeUInt32LE(0x46546c67,0);header.writeUInt32LE(2,4);header.writeUInt32LE(12+8+jb.length+jp.length+8+bn.length,8);
  jhead.writeUInt32LE(jb.length+jp.length,0);jhead.writeUInt32LE(0x4e4f534a,4);bhead.writeUInt32LE(bn.length,0);bhead.writeUInt32LE(0x004e4942,4);

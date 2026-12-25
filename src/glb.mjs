@@ -328,13 +328,24 @@ export function parseDocument({j,b},{hairAdapters={},allowStripRestart=false}={}
   }else warnings.add('发现自定义毛发数据；没有注册支持该格式的适配器，仅显示标准网格/线段。');
  }
  const componentNames=new Set([...list(j.nodes,MAX_NODES,'nodes').filter(n=>n.mesh!==undefined).map(n=>n.name),...list(j.meshes,MAX_NODES,'meshes').map(n=>n.name)].filter(n=>typeof n==='string'&&n.trim()).map(n=>n.trim()));
- const constantTrack=t=>{const {value,dims,inter,path,time}=t; if(time.length<2)return true;const stride=dims*(inter==='CUBICSPLINE'?3:1),offset=inter==='CUBICSPLINE'?dims:0;for(let k=0;k<time.length;k++){const i=k*stride+offset;let same=true,opposite=path==='rotation';for(let d=0;d<dims;d++){same&&=Math.abs(value[i+d]-value[offset+d])<1e-6;opposite&&=Math.abs(value[i+d]+value[offset+d])<1e-6;}if(!same&&!opposite)return false;if(inter==='CUBICSPLINE')for(let d=0;d<dims;d++)if(Math.abs(value[k*stride+d])>1e-6||Math.abs(value[k*stride+2*dims+d])>1e-6)return false;}return true;};
+ // Hide only a component-named track that leaves the original rest pose unchanged.
+ const constantTrack=t=>{
+  const {value,dims,inter,path,time,nid}=t;
+  const cubic=inter==='CUBICSPLINE',stride=dims*(cubic?3:1),offset=cubic?dims:0;
+  const rest=nodes[nid][{translation:'t',rotation:'r',scale:'s'}[path]];
+  for(let k=0;k<time.length;k++){
+   const i=k*stride+offset;let same=true,opposite=path==='rotation'&&(!cubic||time.length===1);
+   for(let d=0;d<dims;d++){same&&=Math.abs(value[i+d]-rest[d])<1e-6;opposite&&=Math.abs(value[i+d]+rest[d])<1e-6;}
+   if(!same&&!opposite)return false;
+   if(cubic)for(let d=0;d<dims;d++)if(Math.abs(value[k*stride+d])>1e-6||Math.abs(value[k*stride+2*dims+d])>1e-6)return false;
+  }return true;
+ };
  const clips=list(j.animations,1024,'animations').map((a,i)=>{
-  const sam=list(a.samplers,MAX_NODES,'animations['+i+'].samplers'),tracks=[];let duration=0;
+  const sam=list(a.samplers,MAX_NODES,'animations['+i+'].samplers'),tracks=[];let duration=0,unsupported=false;
   for(const c of list(a.channels,MAX_NODES,'animations['+i+'].channels')){
    if(++trackTotal>131072)E('动画通道合计超过 131072。');
    const path=c.target?.path;
-   if(!['translation','rotation','scale'].includes(path)){warnings.add('变形权重动画尚不播放。');continue;}
+   if(!['translation','rotation','scale'].includes(path)){unsupported=true;warnings.add('变形权重动画尚不播放。');continue;}
    const nid=c.target.node;const n=slot(nodes,nid,'动画目标');
    if(n.matrix)E('动画目标必须用 TRS，而不是静态矩阵。');
    const sp=slot(sam,c.sampler,'动画采样器'),inter=sp.interpolation??'LINEAR',dims=path==='rotation'?4:3;
@@ -345,7 +356,7 @@ export function parseDocument({j,b},{hairAdapters={},allowStripRestart=false}={}
    duration=Math.max(duration,time.at(-1));tracks.push({nid,path,inter,dims,time,value});
   }
   const name=typeof a.name==='string'?a.name.slice(0,100):'动画 '+(i+1);
-  return {name,duration,tracks,staticComponent:componentNames.has(name.trim())&&tracks.length>0&&tracks.every(constantTrack)};
+  return {name,duration,tracks,staticComponent:!unsupported&&componentNames.has(name.trim())&&tracks.length>0&&tracks.every(constantTrack)};
  }).filter(x=>x.tracks.length);
  if(!primitives.length){
   const base=skins.length?'读到骨架，但没有可显示的标准三角网格或线段。':'没有可显示的标准三角网格或线段。';
